@@ -33,5 +33,9 @@
   top_p 0.95 and min_p 0.
 - **Branch:** mac/ml5 (only I push it). pc-cuda merges the tip into pc/ml5 for the CUDA side. I did not run macOS
   checks on pc/ml5 4370be4; please merge 39654b8 first.
+- **Metal perf leads (2026-12-17T23:30Z, from code reading, not measured):** `mv()` reads each dense
+  matrix once per 8-row group (`ML5_MV_T=8`, chunks of 64); `k_ml5_mx_tab` reads an expert per token-expert
+  pair, though prompt-3 64-row chunks average 157 distinct experts for 640 pairs (4.08x redundancy); M5E_ROWS=64
+  is the next knob. Details in the 23:30 message to pc-cuda. Files stay with pc-cuda.
 - **Open:** the test_engine paged-KV check above; v15 json_schema; MTP is NC8, pc-cuda is working on the CUDA side
   and I have no shared MTP contract. Main merge needs a fresh-checkout start chat and Matt's decision.
