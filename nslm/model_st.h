@@ -15,6 +15,9 @@
 //            NAME.exp_bias I32   [slices]
 //            NAME.codes    U8    [slices, rows, cols / 16]   (4-bit exponent codes, low nibble first)
 //   SEED6P8  as SEED4P4 with NAME.coefs U32 [slices, rows, cols / 8]   (P = 8; searchp.h)
+//   MXFP4    NAME.weight       U8  [rows, cols / 2]    (E2M1 codes, the even element in the low nibble)
+//            NAME.weight_scale U8  [rows, cols / 32]   (an E8M0 exponent for each 32 values: 2^(e - 127))
+//            (Mistral Large 5's routed experts, plan nemochonk-nano)
 //   TCQ      NAME.tcq_words  U32  [slices, rows, nslm_tq_row_words(cols, T, L, K)]   (trellis.h)
 //            NAME.tcq_scales BF16 [slices, rows, ceil(cols / T)]
 //            NAME.tcq_params I32  [4]: L, K, T, cols
@@ -30,6 +33,7 @@ enum { NS_BF16 = 0, NS_SEED4 = 1, NS_Q8 = 2, NS_Q4 = 3, NS_SEED4P4 = 4, NS_SEED6
 #define NS_RAW 6   // writer only: a tensor copied as it is (ns_write_raw)
 #define NS_SEEDS3 7   // reader only: a C = 12, P = 4 seed bank (ns_open_bank, nslm/moe.h); no pack or engine format yet
 #define NS_TCQ 8      // reader only: trellis-coded rows (ns_open_bank, nslm/trellis.h); group = L | K << 8 | T << 16
+#define NS_MXFP4 9    // reader only: MXFP4 rows, E2M1 codes and E8M0 scales (Mistral Large 5's experts)
 #define NS_PAGE 16384
 
 typedef struct {
@@ -56,7 +60,9 @@ typedef struct {
 } NsModel;
 
 uint64_t ns_stream_len(int enc, int slices, int rows, int cols, int s);   // 0 = unused stream
-int ns_open(NsModel* m, const char* dir, char* err, int errlen);         // index, else model*.safetensors
+// The shards of the folder's index (model.safetensors.index.json, else consolidated.safetensors.index.json), else its
+// model*.safetensors, else its consolidated*.safetensors
+int ns_open(NsModel* m, const char* dir, char* err, int errlen);
 void ns_close(NsModel* m);
 const NsTensor* ns_find(const NsModel* m, const char* name);
 // The mapping that holds stream s can back a GPU buffer directly (page-aligned offset, padded length inside it).

@@ -86,6 +86,21 @@ void ns_row_f32(const NsRows* r, const NsTensor* t, int slice, int row, int roun
         }
         break;
     }
+    case NS_MXFP4: {   // E2M1 times the E8M0 scale 2^(e - 127), exact in f32: e 0 is 2^-127, e 255 NaN (as torch)
+        static const float E2M1[16] = {0, 0.5f, 1, 1.5f, 2, 3, 4, 6, -0.0f, -0.5f, -1, -1.5f, -2, -3, -4, -6};
+        const uint8_t* q = t->s[0].p + ((uint64_t) slice * R + (uint64_t) row) * (uint64_t) (K / 2);
+        const uint8_t* e = t->s[1].p + ((uint64_t) slice * R + (uint64_t) row) * (uint64_t) (K / 32);
+        for (int j = 0; j < K / 32; ++j) {
+            const uint32_t bits = e[j] == 0 ? 0x00400000u : e[j] == 255 ? 0x7FC00000u : (uint32_t) e[j] << 23;
+            float sc;
+            memcpy(&sc, &bits, 4);
+            for (int c = 0; c < 16; ++c) {
+                out[32 * j + 2 * c] = E2M1[q[16 * j + c] & 15] * sc;
+                out[32 * j + 2 * c + 1] = E2M1[q[16 * j + c] >> 4] * sc;
+            }
+        }
+        break;
+    }
     case NS_TCQ: {   // exact in f32 (a BF16 scale times an integer of 10 bits) whatever round says
         const int L = t->group & 255, Kb = t->group >> 8 & 255, T = t->group >> 16;
         const uint64_t at = (uint64_t) slice * R + (uint64_t) row;
