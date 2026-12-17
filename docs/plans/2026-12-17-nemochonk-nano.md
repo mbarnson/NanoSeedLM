@@ -125,6 +125,9 @@ serves them in BF16. We use BF16, the more exact form.
   `16916ca`.
 - The license is the Mistral 5 ecosystem open-weight license. Model-as-a-service use and organizations above $1B of
   revenue need an agreement with Mistral. We read it before we publish derived packs.
+- The indexer's relu gives many keys a score of exactly 0. When fewer than 2048 keys score above 0, the choice among
+  the zeros is a tie. `torch.topk` breaks such ties differently on each platform (pc-cuda found it on the tiny model).
+  The golden, the C reference and the kernels take the lower position. vLLM's top-k kernel can choose other keys.
 - The tekken pre-tokenizer pattern has look-ahead groups. The ICU regex must cut the same pieces.
 - On the PC, 48 GB of experts in 64 GB of RAM leaves little memory for the system. pc-cuda decides the expert placement
   in NC9.

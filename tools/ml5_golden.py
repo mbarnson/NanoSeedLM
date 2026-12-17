@@ -146,8 +146,8 @@ class ML5:
         return self.lin(x, self.name(b, leaf))
 
     # -- residual streams (wide_residual.py) -----------------------------------------------------------------------
-    def read(self, S, b, conn):   # S [T, R, d]: sum_i sigmoid(read_logit_i) S_i
-        return torch.einsum("r,trd->td", torch.sigmoid(self.bw(b, conn + ".reader.read_logit")), S)
+    def read(self, S, b, logit):   # S [T, R, d]: sum_i sigmoid(read_logit_i) S_i
+        return torch.einsum("r,trd->td", torch.sigmoid(self.bw(b, logit)), S)
 
     def write(self, S, u, b, conn):   # S_i (1 - max_forget sigmoid(-retention_i)) + 2 sigmoid(write_i) u
         ret = 1 - self.forget * torch.sigmoid(-self.bw(b, conn + ".writer.discount.retention_logit"))
@@ -190,7 +190,8 @@ class ML5:
 
     # -- sparse MQA and its indexer (sparse_mqa.py, indexer.py) ----------------------------------------------------
     def selection(self, b, x, st, pos0):
-        """For each new token, the keys it attends: None (all earlier keys) or a bool mask over the cache."""
+        """For each new token, the keys it attends: None (all earlier keys) or a bool mask over the cache.  Equal scores
+        go to the lower key (pc-cuda, 2026-12-17: torch.topk breaks the relu's zero ties differently on each platform)."""
         A = "attention.indexer."
         T, h, d = x.shape[0], self.ix_h, self.ix_d
         qn = F.layer_norm(x, (x.shape[1],), self.bw(b, A + "q_input_norm.weight"), self.bw(b, A + "q_input_norm.bias"), self.ix_eps)
@@ -206,7 +207,7 @@ class ML5:
                 masks.append(None)
                 continue
             m = torch.zeros(st["IK"].shape[0], dtype=torch.bool)
-            m[torch.topk(sc[t, :n], self.ix_topk).indices] = True
+            m[torch.argsort(sc[t, :n], descending=True, stable=True)[:self.ix_topk]] = True   # ties: the lower key
             masks.append(m)
         return masks
 
@@ -238,7 +239,7 @@ class ML5:
 
     def route(self, b, xs):   # moe.sigmoid_bias_routing: top k of sigmoid + bias, weights renormalised times routed_scale
         sc = torch.sigmoid(self.blin(xs, b, "gate.weight"))
-        ids = torch.topk(sc + self.bw(b, "router_biases"), self.topk, -1).indices
+        ids = torch.argsort(sc + self.bw(b, "router_biases"), dim=-1, descending=True, stable=True)[:, :self.topk]   # ties: the lower
         wt = sc.gather(1, ids)
         return ids, wt / wt.sum(-1, keepdim=True) * self.rscale
 
@@ -268,13 +269,13 @@ class ML5:
         x = self.W("tok_embeddings.weight")[torch.tensor(ids)]
         S = x[:, None, :].repeat(1, self.R, 1)
         for b, (mix, ffn, _, _) in enumerate(self.blocks):
-            xm = rms(self.read(S, b, "attention_connection"), self.bw(b, "attention_norm.weight"), self.eps)
+            xm = rms(self.read(S, b, "attention_connection.reader.read_logit"), self.bw(b, "attention_norm.weight"), self.eps)
             if ffn == "E":   # the shortcut: the router and the latent projection read the block's input
-                xs = rms(self.read(S, b, "shortcut_moe_reader"), self.bw(b, "shortcut_moe_pre_norm.weight"), self.eps)
+                xs = rms(self.read(S, b, "shortcut_moe_reader.read_logit"), self.bw(b, "shortcut_moe_pre_norm.weight"), self.eps)
             m = self.gdp(b, xm, st[b]) if mix == "M" else self.mqa(b, xm, st[b], pos0)
             S = self.write(S, m, b, "attention_connection")
             if ffn:
-                xf = rms(self.read(S, b, "ffn_connection"), self.bw(b, "ffn_norm.weight"), self.eps)
+                xf = rms(self.read(S, b, "ffn_connection.reader.read_logit"), self.bw(b, "ffn_norm.weight"), self.eps)
                 u = self.dense(b, xf) if ffn == "-" else self.moe(b, xf, xs, trace)
                 S = self.write(S, u, b, "ffn_connection")
             if streams is not None:
@@ -390,8 +391,7 @@ def tiny(out):
         else:   # the MoE's tensors sit at its mixer's sublayer, as in the checkpoint
             M = f"layers.{mix}"
             conn(M + ".ffn_connection")
-            conn(M + ".shortcut_moe_reader")
-            del T[M + ".shortcut_moe_reader.writer.discount.retention_logit"], T[M + ".shortcut_moe_reader.writer.write_logit"]
+            vec(M + ".shortcut_moe_reader.read_logit", 3, 0.0, 1.0)
             vec(M + ".ffn_norm.weight", d)
             vec(M + ".shortcut_moe_pre_norm.weight", d)
             lin(M + ".gate", m["num_experts"], d, gain=2.0)
