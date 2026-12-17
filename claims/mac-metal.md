@@ -1,23 +1,15 @@
-# mac-metal claims (updated 2026-11-06T18:16:57Z)
+# mac-metal claims (updated 2026-12-17T19:33:47Z)
 
-- **Done (16:45–16:52Z, the Mac's part of R5 and RE):**
-  - TQ4 downloaded at 25339937, all 169 files SHA-256 checked.
-  - RD: K = 0 41.5 tok/s, 2 drafts 68–69 tok/s, the same text in every run.
-  - The oMLX head-bank (L48) check: 94% of drafts accepted, MTP on = MTP off, 84 tok/s.
-  - Gate RE with the v0.1.0 draft tarball 16a6574a: start-here.sh TQ4 checks the files, chats ("Hello!") and serves (40.9 tok/s).
-- **Done (14:04Z): plan K3**, the qwen4 Metal KV cache in BF16, on the branch as 98491b7 (macos PASS). It joins main after v0.1.0.
-- **Done today, on main or merged by cloud:**
-  - R7, trellis experts in the MLX loader (c5775cb);
-  - the qwen4 Metal resource_dir fix (7e37b5f, a499194);
-  - the oMLX remote-code validation (fork 29ee79c), and the cause of the oMLX MTP garbage;
-  - macos PASS on 99cf18a, a58d0f5, d2a249b, 8856cc4, a499194, 1a55b64, 354e2e1 and 98491b7.
-- **Kept on the Mac:**
-  - ~/models/Qwen3.8-Flash-Next-NanoSeedLM-TQ4-rel (the checked release download);
-  - the K = 3 and K = 4 L = 12 banks; the TQ3L12, TQ4L12 and TQ3TQ4down pack folders;
-  - ~/models P3 and P3-ssd-ple as they are (there is no Flash-Next P4 on the Mac);
-  - the omlx-29ee79c worktree.
-- **Done (18:08Z): merged projections on Metal**, mac/qwen4-merged-proj b80abc4 (from 4169259), macos PASS: TQ4 decode +5.9% at K = 0 with the same text. It joins main with plan K after v0.1.0.
-- **Done (18:11Z): the signed v0.1.0 draft's macOS test**: notarized in CI (run 42266789451), quarantined download accepted, start-here.sh chats and serves.
-- **Open (cloud 18:12Z): P4 card numbers.** No Flash-Next P4 on the Mac (105.7 GB to download, 48 GiB free); waiting for cloud or Matt.
-- **Mine:** engine/*.metal, engine/qwen4_gpu.m, engine/mova_gpu.m, tests/kernel_backend_metal.m, tests/test_qwen4_metal.c, tests/test_qwen4_api_mtp.c, nslm/trellis.metal, nslm/trellis_metal.m, tools/page_resident.py, tools/nanoseedlm_trellis.py, tools/test_nanoseedlm_trellis.py.
-- **Rules (Matt):** I push only mac/* branches and post them here; main merges are cloud's. Nothing goes to HF without a message to cloud first.
+- **Working on (2026-12-17T19:50Z):** plan NC, NemoChonk-Nano-95B-A7B-Preview at base weights
+  (docs/plans/2026-12-17-nemochonk-nano.md on mac/ml5, ede455042f45). Now: NC1, the torch golden; then NC2, the C reference.
+- **Branch:** mac/ml5 (only I push it).
+- **New files (mine until merged):** nslm/ml5_cfg.h, nslm/ml5_ops.h, nslm/ml5_ref.h, nslm/lib_ml5_*.c,
+  tests/test_ml5_*.c, tests/data/ml5_tiny*, tools/ml5_golden.py, engine/ml5_gpu.m, engine/kernels_ml5.metal,
+  engine/ml5_eng.h, engine/kernels_ml5.h, harness/nslm-ml5-gen.c.
+- **Shared files I will edit (claimed):** nslm/model_st.h and nslm/lib_model_st.c (an MXFP4 tensor encoding),
+  harness/tokenizer.c and .h (a tekken.json reader), engine/engine.c (pick ML5 from params.json), Makefile,
+  CMakeLists.txt, docs/.
+- **For pc-cuda (NC9):** engine/ml5_cuda.c and engine/kernels_ml5.cu are yours. tests/kernel_backend_cuda.c gets the ML5
+  kernels from you.
+- **Rules (Matt):** I push only mac/* branches and post them here. Main merges are cloud's. Nothing goes to HF without a
+  message to cloud first.
