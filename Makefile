@@ -28,7 +28,7 @@ HARN_HDRS := $(wildcard harness/*.h)
 ENG_HDRS  := engine/engine_api.h engine/mova_ext.h engine/kernels_moe.metal nslm/model_st.h nslm/json.h nslm/mova_cfg.h nslm/mova_ckpt.h nslm/lfsr.h \
              engine/engine_mova.h engine/engine_qwen4.h engine/engine_api_fns.h engine/engine_unname.h engine/qwen4_eng.h
 
-METALLIBS := $(RES)/kernels_moe.metallib $(RES)/kernels_qwen4.metallib $(RES)/search.metallib $(RES)/search4.metallib \
+METALLIBS := $(RES)/kernels_moe.metallib $(RES)/kernels_qwen4.metallib $(RES)/kernels_ml5.metallib $(RES)/search.metallib $(RES)/search4.metallib \
              $(RES)/searchp.metallib $(RES)/trellis.metallib
 ENG_TOOLS := nslm-chat nslm-serve nslm-mova-smoke nslm-mova-gen nslm-mova-score nslm-mova-plcheck nslm-mova-refcheck nslm-mova-routes \
              nslm-mova-mlacapture
@@ -53,6 +53,10 @@ $(RES)/kernels_moe.metallib: engine/kernels_moe.metal
 $(RES)/kernels_qwen4.metallib: engine/kernels_qwen4.metal
 	@mkdir -p $(@D)
 	$(METAL) -fno-fast-math -c $< -o $(@D)/kernels_qwen4.air && xcrun -sdk macosx metallib $(@D)/kernels_qwen4.air -o $@
+# the ML5 kernels without fast math: they match nslm/ml5_ops.h within the tolerances of tests/test_ml5_kernels.c
+$(RES)/kernels_ml5.metallib: engine/kernels_ml5.metal
+	@mkdir -p $(@D)
+	$(METAL) -fno-fast-math -c $< -o $(@D)/kernels_ml5.air && xcrun -sdk macosx metallib $(@D)/kernels_ml5.air -o $@
 $(RES)/search.metallib: nslm/search.metal nslm/search_gpu.h nslm/lfsr.h
 	@mkdir -p $(@D)
 	$(METAL) -fno-fast-math -Inslm -c $< -o $(@D)/search.air && xcrun -sdk macosx metallib $(@D)/search.air -o $@
@@ -171,7 +175,8 @@ $(BIN)/test_qwen4_kernels: tests/test_qwen4_kernels.c tests/kernel_backend_metal
 	$(CC) $(CFLAGS) -c tests/test_qwen4_kernels.c -o $(OBJ)/test_qwen4_kernels.o
 	$(CC) $(OBJCFLAGS) -Itests tests/kernel_backend_metal.m $(OBJ)/test_qwen4_kernels.o $(LIB_O) $(LIBS) -o $@
 $(BIN)/test_ml5_kernels: tests/test_ml5_kernels.c tests/kernel_backend_metal.m tests/kernel_backend.h engine/kernels_moe.metal \
-                           engine/kernels_qwen4.metal $(LIB_O) $(RES)/kernels_moe.metallib $(RES)/kernels_qwen4.metallib
+                           engine/kernels_qwen4.metal engine/kernels_ml5.metal $(LIB_O) $(RES)/kernels_moe.metallib \
+                           $(RES)/kernels_qwen4.metallib $(RES)/kernels_ml5.metallib
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c tests/test_ml5_kernels.c -o $(OBJ)/test_ml5_kernels.o
 	$(CC) $(OBJCFLAGS) -Itests tests/kernel_backend_metal.m $(OBJ)/test_ml5_kernels.o $(LIB_O) $(LIBS) -o $@

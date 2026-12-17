@@ -9,12 +9,13 @@
 
 #include "kernel_backend.h"
 #include "kernels_qwen4.metal"   // Q4*Args
+#include "kernels_ml5.metal"     // Ml5*Args
 #include "lfsr.h"
 #include "trellis.h"
 
 static id<MTLDevice> dev;
 static id<MTLCommandQueue> queue;
-static id<MTLLibrary> lib, lib4;   // kernels_moe.metallib; kernels_qwen4.metallib (nil: the qwen4 calls fail)
+static id<MTLLibrary> lib, lib4, lib5;   // kernels_moe.metallib; kernels_qwen4.metallib (nil: the qwen4 calls fail)
 static id<MTLBuffer> g24, g32;   // the seed tables: lfsr_stream24 (SEED4) and lfsr_stream32 (SEED4P4)
 
 static id<MTLBuffer> buf(const void* p, size_t n) {
@@ -69,6 +70,7 @@ int kt_open(char* err, int errlen) {
     lib = [dev newLibraryWithURL:[NSURL fileURLWithPath:@"out/res/kernels_moe.metallib"] error:&e];
     if (!lib) { snprintf(err, (size_t) errlen, "no out/res/kernels_moe.metallib"); return -1; }
     lib4 = [dev newLibraryWithURL:[NSURL fileURLWithPath:@"out/res/kernels_qwen4.metallib"] error:&e];
+    lib5 = [dev newLibraryWithURL:[NSURL fileURLWithPath:@"out/res/kernels_ml5.metallib"] error:&e];
     g24 = table(stream24);
     g32 = table(stream32);
     return 0;
@@ -974,15 +976,139 @@ int kt_q4_attend(const Qwen4Cfg* c, const float* q, const float* K, const float*
     return 0;
 }
 
-// ---- Mistral Large 5 (plan nemochonk-nano NC4): not on Metal yet ------------------------------------------------------
+// ---- Mistral Large 5 (engine/kernels_ml5.metal, from out/res/kernels_ml5.metallib; plan nemochonk-nano NC4) -------
+
+static id<MTLComputePipelineState> pipe5(const char* name) {
+    if (!lib5) { printf("FAIL: no out/res/kernels_ml5.metallib\n"); return nil; }
+    NSError* err = nil;
+    id<MTLFunction> fn = [lib5 newFunctionWithName:[NSString stringWithUTF8String:name]];
+    id<MTLComputePipelineState> p = fn ? [dev newComputePipelineStateWithFunction:fn error:&err] : nil;
+    if (!p) printf("FAIL: pipeline %s: %s\n", name, err ? err.localizedDescription.UTF8String : "not found");
+    return p;
+}
 
 int kt_ml5_gdp(const Ml5Cfg* c, const Ml5GdpW* w, const float* raw, const float* z, const float* a, const float* b, int ld,
-               float* conv, float* S, float* y, int T) { return 1; }
+               float* conv, float* S, float* y, int T) {
+    const int H = c->g_heads, dk = c->g_dk, dv = c->g_dv, C = ml5_cfg_gdp_conv(c);
+    const long zo = z - raw, ao = a - raw, bo = b - raw;
+    if ((dk != 16 && dk != 128) || c->g_hh > ML5_MAXHH || c->g_conv > 8 || dv > 1024 || zo < 0 || ao < 0 || bo < 0 ||
+        zo + H * dv > ld || ao + H > ld || bo + H * c->g_hh > ld) {
+        printf("FAIL: kt_ml5_gdp: geometry or row layout not supported\n");
+        return -1;
+    }
+    const size_t nc = ml5_gdp_conv_len(c), ns = ml5_gdp_state_len(c);
+    id<MTLComputePipelineState> pc = pipe5("k_ml5_gdp_conv"), pn = pipe5("k_ml5_gdp_norm");
+    id<MTLComputePipelineState> ps = pipe5(dk == 16 ? "k_ml5_gdp_step_16" : "k_ml5_gdp_step_128");
+    if (!pc || !ps || !pn) return -1;
+    const int split = dk == 128 ? 4 : 1;
+    id<MTLBuffer> wb = buf(w->conv_w, 4 * (size_t) C * c->g_conv), Ab = buf(w->A_log, 4 * (size_t) H), db = buf(w->dt_bias, 4 * (size_t) H),
+                  nb = buf(w->norm_w, 4 * (size_t) H * dv), rb = buf(raw, 4 * (size_t) ld * T), cb = buf(conv, 4 * nc),
+                  Sb = buf(S, 4 * ns), cvb = buf(NULL, 4 * (size_t) C * T), yb = buf(NULL, 4 * (size_t) H * dv * T);
+    const Ml5ConvArgs ca = {C, c->g_conv, T, ld, {0, 0, 0, 0}};
+    const Ml5GdpArgs ga = {H, dk, dv, c->g_hh, T, ld, (int) ao, (int) bo};
+    const Ml5GNormArgs na = {H, dv, T, ld, (int) zo, c->eps, {0, 0}};
+    if (run(^(id<MTLComputeCommandEncoder> e) {
+            enc4(e, pc, &ca, sizeof ca, @[wb, rb, cb, cvb]);
+            [e dispatchThreads:TGS(C, 1) threadsPerThreadgroup:TGS(256, 1)];
+            enc4(e, ps, &ga, sizeof ga, @[cvb, rb, Ab, db, Sb, yb]);
+            [e dispatchThreadgroups:TGS(H, (dv + 31) / 32) threadsPerThreadgroup:TGS(32 * split, 1)];
+            enc4(e, pn, &na, sizeof na, @[nb, rb, yb]);
+            [e dispatchThreadgroups:TGS(H, T) threadsPerThreadgroup:TGS(dv, 1)];
+        }))
+        return -1;
+    memcpy(conv, cb.contents, 4 * nc);
+    memcpy(S, Sb.contents, 4 * ns);
+    memcpy(y, yb.contents, 4 * (size_t) H * dv * T);
+    return 0;
+}
+
 int kt_ml5_wide(const Ml5Cfg* c, float* S, const float* u, const float* write_logit, const float* retention_logit,
-                const float* r0, const float* w0, float* x0, const float* r1, const float* w1, float* x1, int T) { return 1; }
-int kt_ml5_route(const Ml5Cfg* c, const float* logits, const float* bias, int32_t* ids, float* wt, int T) { return 1; }
-int kt_ml5_crelu2(float* x, int n, float clamp) { return 1; }
-int kt_ml5_layernorm(const float* x, int n, const float* w, const float* b, float eps, float* y, int T) { return 1; }
+                const float* r0, const float* w0, float* x0, const float* r1, const float* w1, float* x1, int T) {
+    id<MTLComputePipelineState> p = pipe5("k_ml5_wide");
+    if (!p || c->streams > 8) return -1;
+    const size_t SD = (size_t) c->streams * c->d, D = (size_t) c->d;
+    id<MTLBuffer> Sb = buf(S, 4 * SD * T), ub = buf(u, u ? 4 * D * T : 4), wlb = buf(write_logit, 4 * (size_t) c->streams),
+                  tlb = buf(retention_logit, 4 * (size_t) c->streams), r0b = buf(r0, 4 * (size_t) c->streams), w0b = buf(w0, 4 * D),
+                  x0b = buf(NULL, 4 * D * T), r1b = buf(r1 ? r1 : r0, 4 * (size_t) c->streams), w1b = buf(r1 ? w1 : w0, 4 * D),
+                  x1b = buf(NULL, 4 * D * T);
+    const Ml5WideArgs wa = {c->d, c->streams, c->eps, c->max_forget, u != NULL, r1 != NULL, {0, 0}};
+    if (run(^(id<MTLComputeCommandEncoder> e) {
+            enc4(e, p, &wa, sizeof wa, @[Sb, ub, wlb, tlb, r0b, w0b, x0b, r1b, w1b, x1b]);
+            [e dispatchThreadgroups:TGS(T, 1) threadsPerThreadgroup:TGS(256, 1)];
+        }))
+        return -1;
+    memcpy(S, Sb.contents, 4 * SD * T);
+    memcpy(x0, x0b.contents, 4 * D * T);
+    if (r1) memcpy(x1, x1b.contents, 4 * D * T);
+    return 0;
+}
+
+int kt_ml5_route(const Ml5Cfg* c, const float* logits, const float* bias, int32_t* ids, float* wt, int T) {
+    id<MTLComputePipelineState> p = pipe5("k_ml5_route");
+    if (!p) return -1;
+    if (c->n_exp > ML5_ROUTE_TG || c->top_k > 32 || p.maxTotalThreadsPerThreadgroup < ML5_ROUTE_TG) {
+        printf("FAIL: kt_ml5_route: %d experts, top %d, %lu threads\n", c->n_exp, c->top_k, (unsigned long) p.maxTotalThreadsPerThreadgroup);
+        return -1;
+    }
+    id<MTLBuffer> lb = buf(logits, 4 * (size_t) c->n_exp * T), bb = buf(bias, 4 * (size_t) c->n_exp),
+                  ib = buf(NULL, 4 * (size_t) c->top_k * T), wb = buf(NULL, 4 * (size_t) c->top_k * T);
+    const Ml5RouteArgs ra = {c->n_exp, c->top_k, c->routed_scale, 0};
+    if (run(^(id<MTLComputeCommandEncoder> e) {
+            enc4(e, p, &ra, sizeof ra, @[lb, bb, ib, wb]);
+            [e dispatchThreadgroups:TGS(T, 1) threadsPerThreadgroup:TGS(ML5_ROUTE_TG, 1)];
+        }))
+        return -1;
+    memcpy(ids, ib.contents, 4 * (size_t) c->top_k * T);
+    memcpy(wt, wb.contents, 4 * (size_t) c->top_k * T);
+    return 0;
+}
+
+int kt_ml5_crelu2(float* x, int n, float clamp) {
+    id<MTLComputePipelineState> p = pipe5("k_ml5_crelu2");
+    if (!p) return -1;
+    id<MTLBuffer> xb = buf(x, 4 * (size_t) n);
+    const Ml5ActArgs aa = {n, clamp, {0, 0}};
+    if (run(^(id<MTLComputeCommandEncoder> e) {
+            enc4(e, p, &aa, sizeof aa, @[xb]);
+            [e dispatchThreads:TGS(n, 1) threadsPerThreadgroup:TGS(256, 1)];
+        }))
+        return -1;
+    memcpy(x, xb.contents, 4 * (size_t) n);
+    return 0;
+}
+
+int kt_ml5_layernorm(const float* x, int n, const float* w, const float* b, float eps, float* y, int T) {
+    id<MTLComputePipelineState> p = pipe5("k_ml5_layernorm");
+    if (!p) return -1;
+    id<MTLBuffer> xb = buf(x, 4 * (size_t) n * T), wb = buf(w, 4 * (size_t) n), bb = buf(b, 4 * (size_t) n), yb = buf(NULL, 4 * (size_t) n * T);
+    const Ml5LnArgs la = {n, eps, {0, 0}};
+    if (run(^(id<MTLComputeCommandEncoder> e) {
+            enc4(e, p, &la, sizeof la, @[xb, wb, bb, yb]);
+            [e dispatchThreadgroups:TGS(T, 1) threadsPerThreadgroup:TGS(256, 1)];
+        }))
+        return -1;
+    memcpy(y, yb.contents, 4 * (size_t) n * T);
+    return 0;
+}
+
+// The indexer's GPU top k comes with plan step NC7 (prompts beyond ix_topk tokens)
 int kt_ml5_ix(const Ml5Cfg* c, const float* iq, const float* w, const float* IK, int npos, int pos0, int32_t* sel, int32_t* nsel, int T) { return 1; }
+
 int kt_ml5_attend(const Ml5Cfg* c, const float* q, const uint16_t* K, const uint16_t* V, int npos, int pos0, const int32_t* sel,
-                  const int32_t* nsel, float* o, int T) { return 1; }
+                  const int32_t* nsel, float* o, int T) {
+    id<MTLComputePipelineState> p = pipe5("k_ml5_attend");
+    if (!p) return -1;
+    if (c->head_dim > 256 || c->n_head % c->n_kv) { printf("FAIL: kt_ml5_attend: head %d\n", c->head_dim); return -1; }
+    const size_t nq = (size_t) c->n_head * c->head_dim, kvw = (size_t) c->n_kv * c->head_dim, k = (size_t) (c->ix_topk > 0 ? c->ix_topk : 1);
+    id<MTLBuffer> qb = buf(q, 4 * nq * T), Kb = buf(K, 2 * kvw * npos), Vb = buf(V, 2 * kvw * npos), sb = buf(sel, sel ? 4 * k * T : 4),
+                  nb = buf(nsel, nsel ? 4 * (size_t) T : 4 * (size_t) T), ob = buf(NULL, 4 * nq * T);
+    if (!nsel) memset(nb.contents, 0, 4 * (size_t) T);
+    const Ml5AttArgs aa = {c->n_head, c->n_kv, c->head_dim, pos0, (int) k, (int) nq, 1.0f / sqrtf((float) c->head_dim), 0};
+    if (run(^(id<MTLComputeCommandEncoder> e) {
+            enc4(e, p, &aa, sizeof aa, @[qb, Kb, Vb, sb, nb, ob]);
+            [e dispatchThreadgroups:TGS(T, c->n_head) threadsPerThreadgroup:TGS(32 * ML5_ATT_SG, 1)];
+        }))
+        return -1;
+    memcpy(o, ob.contents, 4 * nq * T);
+    return 0;
+}
