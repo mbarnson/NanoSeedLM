@@ -24,6 +24,9 @@ void kc_ml5_attend(cudaStream_t s, const Ml5Cfg* c, const float* q, const uint16
 // One selected slice per pair, or a tile of pairs with the same slice when tiles is non-NULL.
 void kc_ml5_mxfp4(cudaStream_t s, const WSlice* slices, int K, int R, const float* x, float* y, int xdiv,
                   const int32_t* pairs, const MmTile* tiles, int count);
+// BF16 weights [R][K] times float rows [T][K], output in the first R columns of a float row of stride ld.
+void kc_ml5_linear(cudaStream_t s, const uint16_t* W, int K, int R, const float* x, float* y, int ld, int T, int add);
+void kc_ml5_combine(cudaStream_t s, const Ml5Cfg* c, const float* rows, const float* wt, const float* norm, float* y, int T);
 
 #ifdef __cplusplus
 }

@@ -61,13 +61,14 @@ static __global__ void wide(int d, int streams, float eps, float forget, float* 
                 v = v * (1 - forget * sigmoid(-tl[i])) + 2 * sigmoid(wl[i]) * u[row + j];
                 S[i * d + j] = v;
             }
-            a += v * sigmoid(r0[i]);
+            if (r0) a += v * sigmoid(r0[i]);
             if (r1) b += v * sigmoid(r1[i]);
         }
-        x0[row + j] = a;
+        if (r0) x0[row + j] = a;
         ss0 += a * a;
         if (r1) { x1[row + j] = b; ss1 += b * b; }
     }
+    if (!r0) return;   // write only
     float scale0 = rsqrtf(block_sum(ss0) / d + eps);
     float scale1 = r1 ? rsqrtf(block_sum(ss1) / d + eps) : 0;
     for (int j = threadIdx.x; j < d; j += blockDim.x) {
@@ -376,4 +377,43 @@ void kc_ml5_attend(cudaStream_t s, const Ml5Cfg* c, const float* q, const uint16
 void kc_ml5_mxfp4(cudaStream_t s, const WSlice* slices, int K, int R, const float* x, float* y, int xdiv,
                   const int32_t* pairs, const MmTile* tiles, int count) {
     mxfp4<<<dim3((R + 7) / 8, count), 256, 0, s>>>(slices, K, R, x, y, xdiv, pairs, tiles);
+}
+
+// Preserve the float activations between projections. Four prompt rows share a weight load.
+static __global__ void linear(const __nv_bfloat16* W, int K, int R, const float* x, float* y, int ld, int T, int add) {
+    auto warp = cg::tiled_partition<32>(cg::this_thread_block());
+    int r = blockIdx.x * 8 + threadIdx.x / 32, t = blockIdx.y * 4, lane = threadIdx.x % 32;
+    if (r >= R) return;
+    float a[4] = {};
+    for (int j = lane; j < K; j += 32) {
+        float v = (float) W[(size_t) r * K + j];
+        for (int i = 0; i < 4 && t + i < T; ++i) a[i] += v * x[(size_t) (t + i) * K + j];
+    }
+    for (int i = 0; i < 4 && t + i < T; ++i) {
+        float v = cg::reduce(warp, a[i], cg::plus<float>());
+        size_t at = (size_t) (t + i) * ld + r;
+        if (!lane) y[at] = add ? y[at] + v : v;
+    }
+}
+
+void kc_ml5_linear(cudaStream_t s, const uint16_t* W, int K, int R, const float* x, float* y, int ld, int T, int add) {
+    linear<<<dim3((R + 7) / 8, (T + 3) / 4), 256, 0, s>>>((const __nv_bfloat16*) W, K, R, x, y, ld, T, add);
+}
+
+static __global__ void combine(int d, int k, float eps, const float* rows, const float* wt, const float* norm, float* y) {
+    size_t start = (size_t) blockIdx.x * k;
+    y += (size_t) blockIdx.x * d;
+    float ss = 0;
+    for (int j = threadIdx.x; j < d; j += blockDim.x) {
+        float v = 0;
+        for (int i = 0; i < k; ++i) v += wt[start + i] * rows[(start + i) * d + j];
+        y[j] = v;
+        ss += v * v;
+    }
+    float scale = rsqrtf(block_sum(ss) / d + eps);
+    for (int j = threadIdx.x; j < d; j += blockDim.x) y[j] *= norm[j] * scale;
+}
+
+void kc_ml5_combine(cudaStream_t s, const Ml5Cfg* c, const float* rows, const float* wt, const float* norm, float* y, int T) {
+    combine<<<T, 256, 0, s>>>(c->latent, c->top_k, c->eps, rows, wt, norm, y);
 }

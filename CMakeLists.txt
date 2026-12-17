@@ -127,7 +127,7 @@ endforeach()
 
 # ---- the CUDA engine ------------------------------------------------------------------------------------------------
 add_library(nslm_engine STATIC engine/mova_cuda_named.c engine/qwen4_cuda.c engine/qwen4_api.c engine/engine.c engine/kernels_moe.cu
-            engine/kernels_qwen4.cu engine/kernels_ml5.cu)
+            engine/kernels_qwen4.cu engine/kernels_ml5.cu engine/ml5_api.c engine/ml5_cuda.c)
 target_include_directories(nslm_engine PUBLIC engine nslm)
 target_link_libraries(nslm_engine PUBLIC nslm CUDA::cudart_static)
 set_target_properties(nslm_engine PROPERTIES CUDA_SEPARABLE_COMPILATION OFF)
@@ -235,6 +235,10 @@ add_executable(test_qwen4_kernels tests/test_qwen4_kernels.c tests/kernel_backen
 target_link_libraries(test_qwen4_kernels nslm_engine)
 add_test(NAME test_qwen4_kernels COMMAND test_qwen4_kernels WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(test_qwen4_kernels PROPERTIES SKIP_RETURN_CODE 77)
+add_executable(test_ml5_engine tests/test_ml5_engine.c)
+target_link_libraries(test_ml5_engine nslm_engine)
+add_test(NAME test_ml5_engine COMMAND test_ml5_engine WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(test_ml5_engine PROPERTIES SKIP_RETURN_CODE 77)
 foreach(t ml5_kernels ml5_mxfp4_cuda)
   add_executable(test_${t} tests/test_${t}.c tests/kernel_backend_cuda.c)
   target_link_libraries(test_${t} nslm_engine)
