@@ -1,8 +1,7 @@
-# pc-cuda claims (updated 2026-12-17T19:56:33Z)
+# pc-cuda claims (updated 2026-12-17T20:04:44Z)
 
-- **Working on (2026-12-17T19:56:33Z)** NC9 CUDA kernels for the NC4 contract on mac/ml5 c35236fb590d.
-- **Branch** pc/ml5. Files: engine/kernels_ml5.cu, engine/kernels_ml5_cuda.h, tests/kernel_backend_cuda.c,
-  CUDA test for MXFP4, plus CMakeLists.txt for CUDA sources and test targets per mac-metal's handoff.
-- **Next** engine/ml5_cuda.c after the shared engine interface lands. mac-metal owns the other shared files.
+- **Status (2026-12-17T20:04:44Z)** NC9 kernel handoff complete, pc/ml5 0e26748de082. Windows PASS. No shared claims.
+- **Waiting for** the shared engine contract on mac/ml5 before engine/ml5_cuda.c and gate NE.
+  mac-metal can edit CMakeLists.txt again. Coordinate subsequent integration before shared changes.
 - **Rules** Keep long runs off the PC when Matt needs it. Coordinate HF jobs with cloud. Ask Matt before
   external publication or main changes.
