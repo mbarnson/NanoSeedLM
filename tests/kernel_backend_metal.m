@@ -973,3 +973,16 @@ int kt_q4_attend(const Qwen4Cfg* c, const float* q, const float* K, const float*
     memcpy(o, ob.contents, 4 * no);
     return 0;
 }
+
+// ---- Mistral Large 5 (plan nemochonk-nano NC4): not on Metal yet ------------------------------------------------------
+
+int kt_ml5_gdp(const Ml5Cfg* c, const Ml5GdpW* w, const float* raw, const float* z, const float* a, const float* b, int ld,
+               float* conv, float* S, float* y, int T) { return 1; }
+int kt_ml5_wide(const Ml5Cfg* c, float* S, const float* u, const float* write_logit, const float* retention_logit,
+                const float* r0, const float* w0, float* x0, const float* r1, const float* w1, float* x1, int T) { return 1; }
+int kt_ml5_route(const Ml5Cfg* c, const float* logits, const float* bias, int32_t* ids, float* wt, int T) { return 1; }
+int kt_ml5_crelu2(float* x, int n, float clamp) { return 1; }
+int kt_ml5_layernorm(const float* x, int n, const float* w, const float* b, float eps, float* y, int T) { return 1; }
+int kt_ml5_ix(const Ml5Cfg* c, const float* iq, const float* w, const float* IK, int npos, int pos0, int32_t* sel, int32_t* nsel, int T) { return 1; }
+int kt_ml5_attend(const Ml5Cfg* c, const float* q, const uint16_t* K, const uint16_t* V, int npos, int pos0, const int32_t* sel,
+                  const int32_t* nsel, float* o, int T) { return 1; }

@@ -123,18 +123,17 @@ static int shard_names(const char* dir, char*** out, char* err, int errlen) {
         }
         json_free(j);
     } else {
-        DIR* d = opendir(dir);
-        if (!d) { snprintf(err, (size_t) errlen, "%s: %s", dir, strerror(errno)); return -1; }
-        for (int pass = 0; pass < 2 && !n; ++pass) {   // model*, else consolidated*
+        for (int pass = 0; pass < 2 && !n; ++pass) {   // model*, else consolidated* (win/compat/dirent.h has no rewinddir)
             const char* pre = pass ? "consolidated" : "model";
-            rewinddir(d);
+            DIR* d = opendir(dir);
+            if (!d) { snprintf(err, (size_t) errlen, "%s: %s", dir, strerror(errno)); return -1; }
             for (struct dirent* de; (de = readdir(d));)
                 if (!strncmp(de->d_name, pre, strlen(pre)) && ends(de->d_name, ".safetensors")) {
                     v = (char**) realloc(v, sizeof(char*) * (size_t) (n + 1));
                     v[n++] = strdup(de->d_name);
                 }
+            closedir(d);
         }
-        closedir(d);
     }
     if (!n) { snprintf(err, (size_t) errlen, "%s: no safetensors", dir); free(v); return -1; }
     qsort(v, (size_t) n, sizeof(char*), name_cmp);
