@@ -35,7 +35,7 @@ ENG_TOOLS := nslm-chat nslm-serve nslm-mova-smoke nslm-mova-gen nslm-mova-score 
              nslm-mova-mlacapture
 TOOLS     := $(addprefix $(BIN)/,$(ENG_TOOLS) nslm-mova-bench nslm-mova-kbench nslm-moe nslm-dense nslm-mova-pack nslm-qwen4-pack nslm-qwen4-emulate nslm-bits-probe nslm-cpu-seed-bench \
                              nslm-qwen4-gen)
-C_TESTS   := $(filter-out tests/test_ml5_staging_cuda.c tests/test_ml5_mtp.c \
+C_TESTS   := $(filter-out tests/test_ml5_staging_cuda.c tests/test_ml5_projections_cuda.c tests/test_ml5_mtp.c \
                             tests/test_engine.c tests/test_engine_formats.c tests/test_serve_splitter.c tests/test_search_gpu.c tests/test_search4_gpu.c tests/test_searchc_gpu.c tests/test_searchp_gpu.c tests/test_trellis_gpu.c tests/test_tq_mv_gpu.c \
                             tests/test_mova_kernels.c tests/test_qwen4_kernels.c tests/test_ml5_kernels.c tests/test_ml5_mxfp4_cuda.c tests/test_ml5_engine.c tests/test_ml5_greedy.c tests/test_ml5_tokenizer.c tests/test_ml5_template.c \
                             tests/test_qwen4_engine.c tests/test_qwen4_api.c tests/test_qwen4_mtp.c tests/test_qwen4_api_mtp.c tests/test_qwen4_pick.c tests/test_engine_dispatch.c tests/test_qwen4_metal.c,$(wildcard tests/test_*.c))
