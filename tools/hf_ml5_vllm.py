@@ -34,7 +34,10 @@ t0 = time.time()
 from vllm import LLM, SamplingParams
 from vllm.inputs import TokensPrompt
 lists = json.loads(os.environ["ML5_IDS"])
-llm = LLM(model="{MODEL}", revision="{REVISION}", tokenizer_mode="mistral", config_format="mistral",
+from huggingface_hub import snapshot_download   # the fork reads the shards' headers from a local folder (fp8_scales.py)
+path = snapshot_download("{MODEL}", revision="{REVISION}", local_dir="/tmp/model")
+print(f"ML5 downloaded in {{time.time() - t0:.0f}} s", flush=True)
+llm = LLM(model=path, tokenizer_mode="mistral", config_format="mistral",
           load_format="mistral", max_model_len=4096, enforce_eager=True, max_logprobs=20,
           gpu_memory_utilization=0.90, limit_mm_per_prompt={{"image": 0}})
 print(f"ML5 loaded in {{time.time() - t0:.0f}} s", flush=True)
