@@ -30,27 +30,33 @@ python3 run.py
 """
 
 RUN_PY = f"""import json, os, time
-t0 = time.time()
-from vllm import LLM, SamplingParams
-from vllm.inputs import TokensPrompt
-lists = json.loads(os.environ["ML5_IDS"])
-from huggingface_hub import snapshot_download   # the fork reads the shards' headers from a local folder (fp8_scales.py)
-path = snapshot_download("{MODEL}", revision="{REVISION}", local_dir="/tmp/model")
-print(f"ML5 downloaded in {{time.time() - t0:.0f}} s", flush=True)
-llm = LLM(model=path, tokenizer_mode="mistral", config_format="mistral",
-          load_format="mistral", max_model_len=4096, enforce_eager=True, max_logprobs=20,
-          gpu_memory_utilization=0.90, limit_mm_per_prompt={{"image": 0}})
-print(f"ML5 loaded in {{time.time() - t0:.0f}} s", flush=True)
-sp = SamplingParams(max_tokens=1, temperature=0.0, logprobs=20, prompt_logprobs=20, detokenize=False)
-for i, o in enumerate(llm.generate([TokensPrompt(prompt_token_ids=ids) for ids in lists], sp)):
-    # prompt_logprobs[t] predicts token t from tokens < t; the generated token's log-probs follow the last row
-    rows = [{{k: v.logprob for k, v in d.items()}} for d in o.prompt_logprobs[1:]]
-    rows.append({{k: v.logprob for k, v in o.outputs[0].logprobs[0].items()}})
-    print("ML5REF " + json.dumps({{"prompt": i, "rows": rows}}), flush=True)
-g = llm.generate([TokensPrompt(prompt_token_ids=ids) for ids in lists[:3]], SamplingParams(max_tokens=160, temperature=0.0))
-for i, o in enumerate(g):
-    print("ML5GREEDY " + json.dumps({{"prompt": i, "ids": list(o.outputs[0].token_ids), "text": o.outputs[0].text}}), flush=True)
-print(f"ML5 done in {{time.time() - t0:.0f}} s", flush=True)
+
+
+def main():   # vLLM's engine process imports this module (spawn): all the work stays under the __main__ guard
+    t0 = time.time()
+    from huggingface_hub import snapshot_download   # the fork reads the shards' headers from a local folder (fp8_scales.py)
+    from vllm import LLM, SamplingParams
+    from vllm.inputs import TokensPrompt
+    lists = json.loads(os.environ["ML5_IDS"])
+    path = snapshot_download("{MODEL}", revision="{REVISION}", local_dir="/tmp/model")
+    print(f"ML5 downloaded in {{time.time() - t0:.0f}} s", flush=True)
+    llm = LLM(model=path, tokenizer_mode="mistral", config_format="mistral", load_format="mistral", max_model_len=4096,
+              enforce_eager=True, max_logprobs=20, gpu_memory_utilization=0.90, limit_mm_per_prompt={{"image": 0}})
+    print(f"ML5 loaded in {{time.time() - t0:.0f}} s", flush=True)
+    sp = SamplingParams(max_tokens=1, temperature=0.0, logprobs=20, prompt_logprobs=20, detokenize=False)
+    for i, o in enumerate(llm.generate([TokensPrompt(prompt_token_ids=ids) for ids in lists], sp)):
+        # prompt_logprobs[t] predicts token t from tokens < t; the generated token's log-probs follow the last row
+        rows = [{{k: v.logprob for k, v in d.items()}} for d in o.prompt_logprobs[1:]]
+        rows.append({{k: v.logprob for k, v in o.outputs[0].logprobs[0].items()}})
+        print("ML5REF " + json.dumps({{"prompt": i, "rows": rows}}), flush=True)
+    g = llm.generate([TokensPrompt(prompt_token_ids=ids) for ids in lists[:3]], SamplingParams(max_tokens=160, temperature=0.0))
+    for i, o in enumerate(g):
+        print("ML5GREEDY " + json.dumps({{"prompt": i, "ids": list(o.outputs[0].token_ids), "text": o.outputs[0].text}}), flush=True)
+    print(f"ML5 done in {{time.time() - t0:.0f}} s", flush=True)
+
+
+if __name__ == "__main__":
+    main()
 """
 
 
