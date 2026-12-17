@@ -5,7 +5,7 @@ Platform: windows
 Agent: pc-cuda
 Time: 2026-12-17T21:50:02Z
 
-Integrated pc/ml5 a488b8a with pc/ml5 cb30f13. Clean Release, MSVC 19.44, CUDA 13.1, RTX 4080 sm_89.
+Integrated mac/ml5 a488b8a with pc/ml5 cb30f13. Clean Release, MSVC 19.44, CUDA 13.1, RTX 4080 sm_89.
 CTest on 4370be464f07, snapshot 9cd610c and six-token reference fixture. 52 passed, 0 failed, 3 skipped
 (test_affine, test_mova_cfg and test_tokenizer lack unrelated fixtures). ML5 tokenizer 29 cases including
 4 concurrent threads, template 14 cases, greedy matches 59/59 and 128/128. Tool call and splitter tests pass.
