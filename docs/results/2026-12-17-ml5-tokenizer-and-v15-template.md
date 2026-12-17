@@ -63,8 +63,9 @@ reached its first token in 0.31 s after load. These are smoke tests, not benchma
   from a fresh clone of `mac/ml5` at `7c5c587`. It built the engine and the ML5 Metal library, checked the snapshot
   files against the HF listing (4 small files downloaded again), loaded the model, ran the greeting chat, wrote
   `run-NemoChonk.sh` and started the server on port 8080. The server answered a 16-token completion at 31.4 tokens a
-  second. The 63 GB shards were already present, so I did not test their download again. The Windows start script is
-  not run.
+  second. I repeated the run at `5b155b4`: the greeting printed `Hello` and stopped at 16 tokens, and the API
+  answered. The 63 GB shards were already present, so I did not test their download again. The Windows start script
+  is not run.
 - The NemoChonk greeting in both launchers now uses `--effort low --max-tokens 32` and the text
   `Reply with only the word Hello.`. On the Mac, `nslm-chat` printed `Hello` and stopped after 16 tokens. The Qwen
   path keeps its 64-token `--no-think` greeting.
