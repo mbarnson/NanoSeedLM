@@ -967,3 +967,9 @@ Matt asked for packs without a format of our own. The three trellis packs now ca
 TCQ3 `603685c`). The Metal engine and mlx-vlm give the same text, CUDA gives the same logits, and decode is within
 0.7%. The packs need engine v0.1.2 (code `cdabec6`). The old revisions stay for v0.1.1. Read
 [the result](results/2026-11-07-tcq-safetensors.md) and [the plan](plans/2026-11-07-tcq-safetensors.md).
+
+## [2026-12-17] plan | NemoChonk-Nano at base weights
+
+Mistral released NemoChonk-Nano-95B-A7B-Preview. Its only runtime is a vLLM fork for H100 and Blackwell. The plan runs
+it in the Metal engine with the weights as shipped (MXFP4 experts, BF16 for the rest), then in the CUDA engine. A
+float32 torch golden from the fork's code checks the C reference. Read [the plan](plans/2026-12-17-nemochonk-nano.md).

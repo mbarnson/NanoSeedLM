@@ -42,6 +42,8 @@ Facts to look up.
 
 Work that is not done yet, with its gates and hypotheses.
 
+- [2026-12-17: NemoChonk-Nano at base weights](plans/2026-12-17-nemochonk-nano.md): draft. Mistral's 95B MoE with
+  MXFP4 experts in the Metal engine, then CUDA. Gated DeltaProduct, sparse MQA, a latent MoE and 3 residual streams.
 - [2026-11-04: SeedLM packs for Qwen3.8-Flash-Next](plans/2026-11-04-qwen38-flash-next.md): steps, gates, costs and
   the PLE table choice, for a PC with a 16 GB GPU.
 - [2026-11-04: MTP drafts in the CUDA engine](plans/2026-11-04-qwen38-mtp.md): draft. The model's MTP head drafts
