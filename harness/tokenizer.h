@@ -21,7 +21,8 @@ int tok_encode(Tok* t, const char* text, int add_bos, int32_t* out, int cap);
 
 // The same with the special-token strings of a chat template mapped to their ids.  For an HF tokenizer this is
 // tok_encode.  For tekken.json, tok_encode treats its special strings as tiktoken does (ordinary bytes), and this
-// maps them: a template's [INST], [THINK] or [TOOL_CALLS] becomes one token.
+// maps them: a template's [INST], [THINK] or [TOOL_CALLS] becomes one token.  This is the lower-level mapping.
+// Chat code must use cm_encode (chat_model.h): it maps only the template's own marker spans, never message text.
 int tok_encode_chat(Tok* t, const char* text, int add_bos, int32_t* out, int cap);
 
 // Decodes ids to UTF-8 (added tokens as their text).  Returns a malloc'd string.  *valid is set to 0 when the bytes

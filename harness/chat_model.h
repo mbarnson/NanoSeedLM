@@ -25,4 +25,8 @@ const char* cm_effort(const ChatModel* m, const char* effort);
 // The close of the thinking span the prompt opens, or NULL when it opens none.
 const char* cm_close_tag(const ChatModel* m, const CtOpts* o);
 char* cm_render(const ChatModel* m, const Json* messages, const Json* tools, const CtOpts* o, char* err, int errlen);
+// Render and tokenize a chat prompt.  For Mistral, only the template's own markers become control tokens; text in a
+// message stays text, even when it spells [INST] or [SYSTEM_PROMPT].  *ids is malloc'd.  0, or -1 with err.
+int cm_encode(const ChatModel* m, const Json* messages, const Json* tools, const CtOpts* o, Tok* tok,
+              int32_t** ids, int* nids, char* err, int errlen);
 int cm_tool_calls(const ChatModel* m, const char* text, const Json* tools, char** visible, Json** calls, char* err, int errlen);

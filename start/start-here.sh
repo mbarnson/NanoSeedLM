@@ -19,7 +19,7 @@ TCQ3 txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ3 603685c39c0328133872f0c6f9a657bf
 NemoChonk mistralai/NemoChonk-Nano-95B-A7B-Preview 9cd610c3f4de49ebdaed5ca745acee74757713d6 128 16 128 64"}
 fits() { [ $(($1 * 10)) -ge $(($2 * 9)) ]; }   # a 64 GB PC reports about 62 GB: 90% of a size counts as that size
 
-echo "NanoSeedLM: Qwen3.8-Flash-Next on this machine"
+echo "NanoSeedLM: K2-Horizon-MoVA, Qwen3.8-Flash-Next or Mistral NemoChonk-Nano on this machine"
 echo
 if [ "$(uname -s)" = Darwin ]; then
     bin=out/bin
@@ -59,7 +59,7 @@ cancc() {   # the compilers of a build
 }
 build() {   # make (macOS) or CMake (Linux) builds the two binaries, again when their source changes
     if [ -n "$mac" ]; then
-        local tg="out/res/kernels_moe.metallib out/res/kernels_qwen4.metallib out/bin/nslm-chat out/bin/nslm-serve"
+        local tg="out/res/kernels_moe.metallib out/res/kernels_qwen4.metallib out/res/kernels_ml5.metallib out/bin/nslm-chat out/bin/nslm-serve"
         if make -q $tg 2>/dev/null; then return 0; fi
         echo "Building nslm-chat and nslm-serve from this checkout (make)..."
         make -j "$(sysctl -n hw.ncpu)" $tg || return 1
@@ -297,7 +297,11 @@ fi
 
 echo
 echo "The pack is ready. One short chat:"
-"$bin/nslm-chat" --model "$dir" --no-think --max-tokens 64 "Say hello in one short sentence." || fail "nslm-chat failed. See the message above."
+if [ "$pick" = NemoChonk ]; then
+    "$bin/nslm-chat" --model "$dir" --effort low --max-tokens 32 "Reply with only the word Hello." || fail "nslm-chat failed. See the message above."
+else
+    "$bin/nslm-chat" --model "$dir" --no-think --max-tokens 64 "Say hello in one short sentence." || fail "nslm-chat failed. See the message above."
+fi
 run=$here/run-$pick.sh
 cat >"$run" <<EOF
 #!/bin/sh

@@ -31,7 +31,7 @@ if ($env:NSLM_PACKS) {   # another table, as start-here.sh reads it: lines "name
     }
 }
 
-Write-Host "NanoSeedLM: Qwen3.8-Flash-Next on this PC`n"
+Write-Host "NanoSeedLM: K2-Horizon-MoVA, Qwen3.8-Flash-Next or Mistral NemoChonk-Nano on this PC`n"
 if (-not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) { Fail "No NVIDIA driver found. Install driver 570 or newer: https://www.nvidia.com/drivers" }
 $g = ((& nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits) | Select-Object -First 1).Split(',') | ForEach-Object { $_.Trim() }
 $vram = [math]::Round([double]$g[1] / 1024)
@@ -273,7 +273,11 @@ $pline = 'rem the pack''s own 8-bit PLE table (set Q4E_PLE_GGUF=FILE reads anoth
 if ($pick -eq 'NemoChonk') { $pline = 'rem Mistral NemoChonk-Nano 95B at base weights: MXFP4 routed experts, BF16 for the rest' }
 
 Write-Host "`nThe pack is ready. One short chat:"
-& build\bin\nslm-chat.exe --model $dir --no-think --max-tokens 64 "Say hello in one short sentence."
+if ($pick -eq 'NemoChonk') {
+    & build\bin\nslm-chat.exe --model $dir --effort low --max-tokens 32 "Reply with only the word Hello."
+} else {
+    & build\bin\nslm-chat.exe --model $dir --no-think --max-tokens 64 "Say hello in one short sentence."
+}
 if ($LASTEXITCODE) { Fail "nslm-chat failed. See the message above." }
 $run = Join-Path $here "run-$pick.bat"
 Set-Content -Encoding ascii $run @(

@@ -2,6 +2,7 @@
 #include "chat_model.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "ml5_cfg.h"
@@ -65,6 +66,77 @@ const char* cm_close_tag(const ChatModel* m, const CtOpts* o) {
 char* cm_render(const ChatModel* m, const Json* messages, const Json* tools, const CtOpts* o, char* err, int errlen) {
     if (m->ml5) return ct_render_mistral(messages, tools, o, err, errlen);
     return (m->qwen ? ct_render_qwen : ct_render)(messages, tools, o, err, errlen);
+}
+
+// A piece of template text and its control-token spans.  Every byte outside a span is ordinary text.
+static int append_ids(int32_t** ids, int* n, int* cap, const int32_t* v, int k) {
+    if (*n + k > *cap) {
+        *cap = 2 * *cap + k + 64;
+        int32_t* q = (int32_t*) realloc(*ids, sizeof(int32_t) * (size_t) *cap);
+        if (!q) return -1;
+        *ids = q;
+    }
+    if (v) memcpy(*ids + *n, v, sizeof(int32_t) * (size_t) k);
+    *n += k;
+    return 0;
+}
+
+int cm_encode(const ChatModel* m, const Json* messages, const Json* tools, const CtOpts* o, Tok* tok,
+              int32_t** ids, int* nids, char* err, int errlen) {
+    if (!ids || !nids) return -1;
+    *ids = NULL;
+    *nids = 0;
+    if (!m->ml5) {
+        char* text = cm_render(m, messages, tools, o, err, errlen);
+        if (!text) return -1;
+        int n = tok_encode_chat(tok, text, 0, NULL, 0);
+        if (n < 0) { free(text); snprintf(err, (size_t) errlen, "tokenizer: cannot encode the prompt"); return -1; }
+        int32_t* v = (int32_t*) malloc(sizeof(int32_t) * (size_t) (n ? n : 1));
+        if (n && tok_encode_chat(tok, text, 0, v, n) != n) {
+            free(text); free(v); snprintf(err, (size_t) errlen, "tokenizer: cannot encode the prompt"); return -1;
+        }
+        free(text);
+        *ids = v; *nids = n;
+        return 0;
+    }
+    CtSpan* spans = NULL;
+    int nspan = 0;
+    char* text = ct_render_mistral_spans(messages, tools, o, &spans, &nspan, err, errlen);
+    if (!text) return -1;
+    int32_t* v = NULL;
+    int n = 0, cap = 0;
+    const size_t end = strlen(text);
+    size_t pos = 0;
+    int bad = 0;
+    for (int i = 0; i <= nspan && !bad; ++i) {
+        const size_t stop = i < nspan ? spans[i].off : end;
+        if (i < nspan && (spans[i].off < pos || spans[i].len < 0 || spans[i].off + (size_t) spans[i].len > end)) { bad = 1; break; }
+        if (stop > pos) {   // plain text: tok_encode does NOT map special-token spellings (for tekken)
+            char saved = text[stop];
+            text[stop] = 0;
+            const int k = tok_encode(tok, text + pos, 0, NULL, 0);
+            if (k < 0) { text[stop] = saved; bad = 1; break; }
+            if (append_ids(&v, &n, &cap, NULL, k)) { text[stop] = saved; bad = 1; break; }
+            const int got = tok_encode(tok, text + pos, 0, v + n - k, k);
+            text[stop] = saved;
+            if (got != k) { bad = 1; break; }
+        }
+        if (i < nspan) {   // the template's own marker: exactly one control id
+            char tmp[64];
+            if (spans[i].len <= 0 || spans[i].len >= (int) sizeof tmp) { bad = 1; break; }
+            memcpy(tmp, text + spans[i].off, (size_t) spans[i].len);
+            tmp[spans[i].len] = 0;
+            int32_t id = -1;
+            if (tok_encode_chat(tok, tmp, 0, &id, 1) != 1) { bad = 1; break; }
+            if (append_ids(&v, &n, &cap, &id, 1)) { bad = 1; break; }
+            pos = spans[i].off + (size_t) spans[i].len;
+        }
+    }
+    free(text);
+    ct_spans_free(spans);
+    if (bad) { free(v); snprintf(err, (size_t) errlen, "tokenizer: cannot encode the prompt"); return -1; }
+    *ids = v; *nids = n;
+    return 0;
 }
 
 int cm_tool_calls(const ChatModel* m, const char* text, const Json* tools, char** visible, Json** calls, char* err, int errlen) {

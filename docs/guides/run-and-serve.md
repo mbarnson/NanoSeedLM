@@ -101,8 +101,9 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
   - Missing or `0` sets no limit.
   - The closing token counts toward `max_tokens`. The server clamps the budget to leave a slot for it.
   - Raw completions reject a positive budget.
-- **Sampling.** The defaults are `temperature` 1.0 and `top_p` 0.95, as IFM recommends. `temperature` 0 gives greedy
-  decode. `top_k`, `min_p` and `seed` are per request.
+- **Sampling.** The defaults are `temperature` 1.0 and `top_p` 0.95, as IFM recommends. For Mistral Large 5, `top_p`
+  defaults to 1.0 and `min_p` to 0.005 from the model card. `temperature` 0 gives greedy decode. `top_k`, `min_p`
+  and `seed` are per request.
 
 ### Access
 
