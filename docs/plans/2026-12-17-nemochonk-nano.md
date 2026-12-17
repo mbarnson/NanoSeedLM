@@ -134,6 +134,28 @@ serves them in BF16. We use BF16, the more exact form.
 - On the PC, 48 GB of experts in 64 GB of RAM leaves little memory for the system. pc-cuda decides the expert placement
   in NC9.
 
+## Another implementation: ds4 pull request #1421
+
+[antirez/ds4#1421](https://github.com/antirez/ds4/pull/1421) (devteapot, open on 2026-12-17, not merged; ds4 is MIT)
+adds Mistral 5 to ds4: a CPU reference, Metal, CUDA, MTP, the indexer and vision. It converts the snapshot to GGUF
+with Q8_0 dense weights. It reports decode on an H100, a GB300 and a DGX Spark, and no decode speed on a Mac.
+
+- **A check of our reading (gate NA item 4, partial).** mac-metal read its CPU reference (`ds4.c`, `mistral5_ref_*`)
+  at `089c17b`. Each formula agrees with ours: the stream read and write, the GDP conv, norms, decay, Householder
+  steps and gated norm, MQA without RoPE, the indexer, the router and its weights, the latent norm, clamped ReLU², and
+  the shortcut from the block's input. Its top k also takes the lower index for ties. It is an independent reading,
+  not Mistral's code, so item 4 stays open.
+- **What we can borrow.** antirez's MXFP4 mat-vec kernels for Metal (ds4 `main`, `metal/moe.metal`): a lookup table
+  in threadgroup memory, several rows a simdgroup, the experts of a token summed in one kernel. ds4 uses GGUF's
+  `block_mxfp4` (the scale in the block, element j and j + 16 in one byte). The snapshot packs elements 2c and 2c + 1
+  in one byte with separate scales, so we take the structure and change the indexing. The engines keep reading the
+  snapshot's bytes without a copy. For CUDA (pc-cuda): its MXFP4 MoE mat-vec, its 4-pass radix select for the top 2048,
+  and its CUDA graphs with GDP state snapshots.
+- **Rules.** Code that we take keeps the MIT notice of "The ds4.c authors" in the file and in a third-party notice.
+  Each kernel still gets a C reference and a test. Its `__dp4a` and per-architecture paths conflict with AGENTS.md
+  (no intrinsics, no architecture `#ifdef`s): pc-cuda decides, and asks Matt. Its Q8_0 dense weights are not in this
+  plan.
+
 ## Not in this plan
 
 - The vision encoder.
