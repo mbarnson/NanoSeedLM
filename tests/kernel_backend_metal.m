@@ -80,7 +80,7 @@ const char* kt_name(void) { return "Metal"; }
 int kt_mm_tile(void) { return MM_BN; }
 int kt_attn_key_tile(void) { return ATTF_BK; }
 int kt_seed_gemm_exact(int on) { (void) on; return 0; }   // the Metal GEMM always multiplies the f32 seed weights
-int kt_has_fmt(int fmt) { return (fmt >= MF_BF16 && fmt <= MF_SEED6P8) || fmt == MF_TCQ; }   // MF_TCQ: the gathers
+int kt_has_fmt(int fmt) { return (fmt >= MF_BF16 && fmt <= MF_SEED6P8) || fmt == MF_TCQ || fmt == MF_MXFP4; }   // MF_TCQ: the gathers
 
 // The weight's buffers (the kernels address slices themselves) and its seed table.
 typedef struct { id<MTLBuffer> W, S, B, N, G; } MW;
@@ -117,7 +117,9 @@ int kt_mv(const KtWeight* w, int T, int add, const float* x, float* y) {
     memcpy(y, yb.contents, yn);
     return 0;
 }
+static int ml5_mx_sel(const KtWeight* w, int P, int xdiv, const int32_t* sel, const float* x, float* y);
 int kt_mv_sel(const KtWeight* w, int P, int xdiv, const int32_t* sel, const float* x, float* y) {
+    if (w->fmt == MF_MXFP4) return ml5_mx_sel(w, P, xdiv, sel, x, y);
     if (w->fmt != MF_TCQ && w->group && w->group != 64) return 1;   // the Metal kernels take group 64 only
     const size_t yn = 4 * (size_t) P * w->R;
     id<MTLBuffer> xb = buf(x, 4 * (size_t) ((P + xdiv - 1) / xdiv) * w->K), yb = buf(NULL, yn), sb = buf(sel, 4 * (size_t) P);
@@ -182,6 +184,14 @@ int kt_mm(const KtWeight* w, int T, const float* x, float* y) {
 }
 int kt_mm_grouped(const KtWeight* w, int P, int xdiv, const int32_t* perm, const MmTile* tiles, int nt, const float* x,
                   float* y) {
+    if (w->fmt == MF_MXFP4) {   // MXFP4 (ML5's experts): each tile's pairs through the selected-row kernel, for now
+        int32_t* sel = (int32_t*) calloc((size_t) P, sizeof(int32_t));
+        for (int i = 0; i < nt; ++i)
+            for (int j = 0; j < tiles[i].count; ++j) sel[perm[tiles[i].start + j]] = tiles[i].slice;
+        const int rc = ml5_mx_sel(w, P, xdiv, sel, x, y);
+        free(sel);
+        return rc;
+    }
     if (w->fmt != MF_TCQ && w->group && w->group != 64) return 1;   // the Metal kernels take group 64 only
     const size_t yn = 4 * (size_t) P * w->R;
     id<MTLBuffer> xb = buf(x, 4 * (size_t) ((P + xdiv - 1) / xdiv) * w->K), yb = buf(NULL, yn);
@@ -1110,5 +1120,25 @@ int kt_ml5_attend(const Ml5Cfg* c, const float* q, const uint16_t* K, const uint
         }))
         return -1;
     memcpy(o, ob.contents, 4 * nq * T);
+    return 0;
+}
+
+// MXFP4 rows (kt_mv_sel and kt_mm_grouped with MF_MXFP4): k_ml5_mx_sel, f32 out
+static int ml5_mx_sel(const KtWeight* w, int P, int xdiv, const int32_t* sel, const float* x, float* y) {
+    id<MTLComputePipelineState> p = pipe5("k_ml5_mx_sel");
+    if (!p) return -1;
+    if (w->K % 32 || (size_t) w->S * w->R * w->K / 2 != w->wn || (size_t) w->S * w->R * w->K / 32 != w->sn) {
+        printf("FAIL: MXFP4 weight: K %d, %zu code bytes, %zu scale bytes\n", w->K, w->wn, w->sn);
+        return -1;
+    }
+    id<MTLBuffer> Wb = buf(w->w, w->wn), Eb = buf(w->s, w->sn), xb = buf(x, 4 * (size_t) ((P + xdiv - 1) / xdiv) * w->K),
+                  sb = buf(sel, 4 * (size_t) P), yb = buf(NULL, 4 * (size_t) P * w->R);
+    const Ml5MxArgs ma = {w->R, w->K, P, xdiv};
+    if (run(^(id<MTLComputeCommandEncoder> e) {
+            enc4(e, p, &ma, sizeof ma, @[Wb, Eb, xb, sb, yb]);
+            [e dispatchThreadgroups:TGS((w->R + 3) / 4, P) threadsPerThreadgroup:TGS(128, 1)];
+        }))
+        return -1;
+    memcpy(y, yb.contents, 4 * (size_t) P * w->R);
     return 0;
 }

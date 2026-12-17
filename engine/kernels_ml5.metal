@@ -12,6 +12,7 @@ typedef struct { int C, K, T, ld, pad[4]; } Ml5ConvArgs;                       /
 typedef struct { int H, dk, dv, hh, T, ld, aoff, boff; } Ml5GdpArgs;           // GDP step: a and b at row offsets aoff, boff
 typedef struct { int H, dv, T, ld, zoff; float eps; int pad[2]; } Ml5GNormArgs;   // GDP output: z at row offset zoff
 typedef struct { int nh, nkv, hd, pos0, k, qld; float scale; int pad; } Ml5AttArgs;   // MQA rows at pos0 + t; k: sel's row width
+typedef struct { int R, K, P, xdiv; } Ml5MxArgs;                           // MXFP4 rows: R x K a slice, P pairs
 #define ML5_ROUTE_TG 1024
 #define ML5_MAXHH 4   // Householder steps a GDP token (k_ml5_gdp_step)
 #define ML5_ATT_SG 8   // simdgroups of an attention threadgroup
@@ -233,6 +234,37 @@ kernel void k_ml5_gdp_norm(constant Ml5GNormArgs& a [[buffer(0)]], device const 
     const float v = y[o] * z * sigm(z);
     const float r = rsqrt(tg_sum(v * v, red, lane, sg, ((uint) a.dv + 31) / 32) / a.dv + a.eps);
     y[o] = v * r * w[tg.x * a.dv + tid];
+}
+
+// ---- MXFP4 rows (the routed experts) ----------------------------------------------------------------------------------
+
+constant float ML5_E2M1[16] = {0, 0.5f, 1, 1.5f, 2, 3, 4, 6, -0.0f, -0.5f, -1, -1.5f, -2, -3, -4, -6};
+static inline float e8m0(uint e) { return as_type<float>(e == 0 ? 0x00400000u : e == 255 ? 0x7FC00000u : e << 23); }
+// Threadgroup = 4 simdgroups, simdgroup = row r of pair p (grid ceil(R / 4) x P): y[p][r] = W_sel[p][r] . x[p / xdiv] in
+// f32.  W: E2M1 codes [S][R][K / 2], elements 2c and 2c + 1 in byte c (low nibble first); E: E8M0 [S][R][K / 32].  A lane
+// takes 8 values (4 bytes, one scale) at a time.
+kernel void k_ml5_mx_sel(constant Ml5MxArgs& a [[buffer(0)]], device const uchar* W [[buffer(1)]], device const uchar* E [[buffer(2)]],
+                         device const float* x [[buffer(3)]], device const int* sel [[buffer(4)]], device float* y [[buffer(5)]],
+                         uint2 tg [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]],
+                         uint sg [[simdgroup_index_in_threadgroup]]) {
+    const int r = (int) tg.x * 4 + (int) sg, p = (int) tg.y;
+    if (r >= a.R) return;
+    const ulong row = (ulong) sel[p] * a.R + r;
+    device const uchar* q = W + row * (ulong) (a.K / 2);
+    device const uchar* e = E + row * (ulong) (a.K / 32);
+    device const float* xp = x + (ulong) (p / a.xdiv) * a.K;
+    float acc = 0;
+    for (int c = (int) lane * 8; c < a.K; c += 256) {
+        const uint b4 = *(device const uint*) (q + c / 2);   // 4 bytes: K / 2 is a multiple of 16, so they are aligned
+        float part = 0;
+        for (int i = 0; i < 4; ++i) {
+            const uint b = (b4 >> (8 * i)) & 255u;
+            part += ML5_E2M1[b & 15u] * xp[c + 2 * i] + ML5_E2M1[b >> 4] * xp[c + 2 * i + 1];
+        }
+        acc += part * e8m0(e[c / 32]);
+    }
+    acc = simd_sum(acc);
+    if (lane == 0) y[(ulong) p * a.R + r] = acc;
 }
 
 // ---- MQA --------------------------------------------------------------------------------------------------------------
