@@ -1,5 +1,6 @@
 // tests/test_ml5_template.c - harness/chat_mistral.c and the tekken reader against mistral-common's v15 prompts
-// (tests/data/ml5_template_golden.json, tools/ml5_template_golden.py): text and token ids.
+// (tests/data/ml5_template_golden.json, tools/ml5_template_golden.py): text and token ids, including message text
+// that spells control tokens ([INST], [SYSTEM_PROMPT], [THINK]) and must stay text.
 //   test_ml5_template [ML5_DIR]      (or ML5_DIR=DIR; skipped without a tekken.json)
 #include <stdio.h>
 #include <stdlib.h>

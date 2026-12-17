@@ -13,8 +13,9 @@ Metal engine runs the real model. Gate NE's mean-KL limit passes on the BF16-cac
 positions) and its 2-prompt greedy check passes (59 of 59 and 128 of 128 tokens); the remaining top-token change is a
 router near tie. Read
 [the Metal engine result](../results/2026-12-17-ml5-metal-engine.md). NC3 and NC6 are in review on `mac/ml5`: the
-tekken tokenizer and v15 template tests pass, and nslm-chat and nslm-serve answer the real model. NC9 has a CUDA
-engine on `pc/ml5`. Nothing is merged.
+tekken tokenizer and v15 template tests pass (17 cases, including message text that spells control tokens), and
+nslm-chat and nslm-serve answer the real model. A fresh clone runs `start-here.sh NemoChonk` through chat and serve.
+NC9 has a CUDA engine on `pc/ml5`. Nothing is merged.
 
 ## Why
 

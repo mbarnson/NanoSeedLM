@@ -997,6 +997,7 @@ drift, not that row. Read [the result](results/2026-12-17-ml5-metal-engine.md).
 
 ## [2026-12-17] result | NemoChonk-Nano: the tekken tokenizer and the v15 chat template
 
-The C tokenizer matches mistral-common on 29 texts and 25,480 ids. The v15 template matches it on 14 cases, in text
-and token ids. `nslm-chat` and `nslm-serve` answer the real model. Read
+The C tokenizer matches mistral-common on 29 texts and 25,480 ids. The v15 template matches it on 17 cases, in text
+and token ids. Only the template's own marker spans become control tokens, so message text cannot inject a fake
+system prompt. A fresh-checkout start script chat works. Read
 [the result](results/2026-12-17-ml5-tokenizer-and-v15-template.md).
