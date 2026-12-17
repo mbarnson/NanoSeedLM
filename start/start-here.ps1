@@ -31,7 +31,7 @@ if ($env:NSLM_PACKS) {   # another table, as start-here.sh reads it: lines "name
     }
 }
 
-Write-Host "NanoSeedLM: Qwen3.8-Flash-Next on this PC`n"
+Write-Host "NanoSeedLM: K2-Horizon-MoVA, Qwen3.8-Flash-Next or Mistral NemoChonk-Nano on this PC`n"
 if (-not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) { Fail "No NVIDIA driver found. Install driver 570 or newer: https://www.nvidia.com/drivers" }
 $g = ((& nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits) | Select-Object -First 1).Split(',') | ForEach-Object { $_.Trim() }
 $vram = [math]::Round([double]$g[1] / 1024)

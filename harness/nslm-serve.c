@@ -257,7 +257,8 @@ static const char* str_or(const Json* o, const char* k, const char* def) {
 
 // The chat prompt for a request (malloc'd), or NULL with err.  *close_tag: the close of the thinking span the prompt
 // opens (NULL: none); *tools_out: the tools in effect (or NULL).
-static char* chat_prompt(Json* req, const char** close_tag, const Json** tools_out, char* err, int errlen) {
+static char* chat_prompt(Json* req, const char** close_tag, const Json** tools_out, int32_t** ids_out, int* n_out,
+                         char* err, int errlen) {
     const Json* kw = jfield(req, "chat_template_kwargs", J_OBJ);
     const char* effort = str_or(req, "reasoning_effort", NULL);
     const Json* rs = jfield(req, "reasoning", J_OBJ);
@@ -273,6 +274,7 @@ static char* chat_prompt(Json* req, const char** close_tag, const Json** tools_o
                 th && th->t == J_FALSE, pt && pt->t == J_FALSE};
     char* p = cm_render(&g_cm, messages, tools, &o, err, errlen);
     if (!p) return NULL;
+    if (ids_out && cm_encode(&g_cm, messages, tools, &o, g_tok, ids_out, n_out, err, errlen)) { free(p); return NULL; }
     *close_tag = cm_close_tag(&g_cm, &o);
     *tools_out = json_truthy(tools) ? tools : NULL;
     return p;
@@ -894,12 +896,14 @@ static void handle_generate(Conn* c, const char* body, size_t body_len, bool cha
         for (int i = 0; i < stop->n; ++i) if (stop->v[i]->t == J_STR && stop->v[i]->s[0]) g.stops[g.nstops++] = stop->v[i]->s;
 
     char* prompt = NULL;
+    int32_t* ids = NULL;
+    int n = 0;
     if (chat) {
         if (!json_truthy(json_get(req, "messages"))) { free(g.stops); json_free(req); send_error(c, 400, "messages is required"); return; }
         char err[512] = "";
         const char* tag = NULL;
         const Json* tools = NULL;
-        prompt = chat_prompt(req, &tag, &tools, err, sizeof err);
+        prompt = chat_prompt(req, &tag, &tools, &ids, &n, err, sizeof err);
         if (!prompt) { free(g.stops); json_free(req); send_error(c, 400, err); return; }
         g.close_tag = tag;
         g.tools = tools;
@@ -908,14 +912,14 @@ static void handle_generate(Conn* c, const char* body, size_t body_len, bool cha
             for (int i = 0; i < g_cm.ntags; ++i) {
                 int32_t id = -1;
                 if (tok_encode_chat(g_tok, g_cm.tags[g_cm.ntags + i], 0, &id, 1) != 1) {
-                    free(prompt); free(g.stops); json_free(req);
+                    free(ids); free(prompt); free(g.stops); json_free(req);
                     send_error(c, 400, "reasoning budget requires native thinking tokens"); return;
                 }
                 g.reasoning_closes[i] = id;
                 if (tag && !strcmp(tag, g_cm.tags[g_cm.ntags + i])) g.reasoning_close = id;
             }
             if (g.reasoning_close < 0) {
-                free(prompt); free(g.stops); json_free(req);
+                free(ids); free(prompt); free(g.stops); json_free(req);
                 send_error(c, 400, "reasoning budget requires a supported thinking effort"); return;
             }
         }
@@ -924,10 +928,10 @@ static void handle_generate(Conn* c, const char* body, size_t body_len, bool cha
         if (p && p->t == J_ARR && p->n == 1) p = p->v[0];
         if (!p || p->t != J_STR) { free(g.stops); json_free(req); send_error(c, 400, "prompt must be a string"); return; }
         prompt = strdup(p->s);
+        const int cap_ids = (int) strlen(prompt) + 16;
+        ids = (int32_t*) malloc(sizeof(int32_t) * (size_t) cap_ids);
+        n = g_cm.ml5 ? tok_encode(g_tok, prompt, 0, ids, cap_ids) : tok_encode_chat(g_tok, prompt, 0, ids, cap_ids);
     }
-    const int cap_ids = (int) strlen(prompt) + 16;
-    int32_t* ids = (int32_t*) malloc(sizeof(int32_t) * (size_t) cap_ids);
-    const int n = tok_encode_chat(g_tok, prompt, 0, ids, cap_ids);
     free(prompt);
     if (n < 1 || n >= g_ctx) {
         char m[160];
@@ -1117,7 +1121,7 @@ static int render_file(const char* path) {
     char err[512] = "";
     const char* tag = NULL;
     const Json* tools = NULL;
-    char* p = chat_prompt(req, &tag, &tools, err, sizeof err);
+    char* p = chat_prompt(req, &tag, &tools, NULL, NULL, err, sizeof err);
     json_free(req);
     if (!p) { fprintf(stderr, "%s\n", err); return 1; }
     fputs(p, stdout);
@@ -1214,22 +1218,25 @@ int main(int argc, char** argv) {
         fprintf(stderr, "; weights %.2f GB, KV %.2f GB, GPU %.2f GB", (m.weights + m.lut) / 1e9, m.kv / 1e9, m.gpu_allocated / 1e9);
     fprintf(stderr, "\n");
     {   // build the pipelines before the first request: prompts, and decode steps of 1 .. 8 slots
-        int32_t w[256], out[8];
+        int32_t out[8];
         const char* hi = "[{\"role\":\"user\",\"content\":\"Hi\"}]";
         Json* msgs = json_parse(hi, strlen(hi), NULL, 0);
         const CtOpts co = {NULL, NULL, NULL, 1, 0, 0};
-        char* wp = cm_render(&g_cm, msgs, NULL, &co, err, sizeof err);
-        const int n = wp ? tok_encode_chat(g_tok, wp, 0, w, 256) : -1;
-        free(wp);
+        int32_t* w = NULL;
+        int n = 0;
+        const int bad = cm_encode(&g_cm, msgs, NULL, &co, g_tok, &w, &n, err, sizeof err);
         json_free(msgs);
         int seqs[8];
         for (int k = 0; k < 8 && k < g_max_seqs; ++k) {
             seqs[k] = k;
-            if (n < 1 || n > 256 || eng_prefill(g_eng, k, w, n) || eng_generate(g_eng, seqs, k + 1, 1, ENG_MODE_AR, out, NULL)) {
+            if (bad || n < 1 || n > 256 || eng_prefill(g_eng, k, w, n) ||
+                eng_generate(g_eng, seqs, k + 1, 1, ENG_MODE_AR, out, NULL)) {
                 fprintf(stderr, "engine: warm-up failed\n");
+                free(w);
                 return 1;
             }
         }
+        free(w);
         for (int k = 0; k < g_max_seqs; ++k) eng_free(g_eng, k);
     }
     g_slots = (Slot*) calloc((size_t) g_max_seqs, sizeof(Slot));

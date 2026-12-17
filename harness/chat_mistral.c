@@ -13,6 +13,8 @@ typedef struct {
     Buf out;
     char* err;
     int errlen, failed;
+    CtSpan* spans;
+    int nspans, spancap;
 } V15;
 
 static void fail(V15* v, const char* fmt, ...) {
@@ -25,6 +27,15 @@ static void fail(V15* v, const char* fmt, ...) {
 }
 static const char* role_of(const Json* m) { const char* r = json_gets(m, "role"); return r ? r : ""; }
 static void put(V15* v, const char* s) { buf_puts(&v->out, s); }
+// The template's own special-token strings: record the range so a tokenizer can map only these occurrences.
+static void put_span(V15* v, const char* s) {
+    if (v->nspans == v->spancap) {
+        v->spancap = 2 * v->spancap + 16;
+        v->spans = (CtSpan*) realloc(v->spans, sizeof(CtSpan) * (size_t) v->spancap);
+    }
+    v->spans[v->nspans++] = (CtSpan) {v->out.n, (int) strlen(s)};
+    buf_puts(&v->out, s);
+}
 
 // A Python list of strings, joined with a separator.
 typedef struct { char** v; int n, cap; } SL;
@@ -54,10 +65,10 @@ static void content(V15* v, const Json* c, int thinking) {
             if (t) put(v, t);
         } else if (thinking && type_is(b, "thinking")) {
             const char* t = json_gets(b, "thinking");
-            put(v, "[THINK]");
+            put_span(v, "[THINK]");
             if (t) put(v, t);
             const Json* cl = json_get(b, "closed");
-            if (!cl || json_truthy(cl)) put(v, "[/THINK]");
+            if (!cl || json_truthy(cl)) put_span(v, "[/THINK]");
         } else if (type_is(b, "image") || type_is(b, "image_url")) {
             fail(v, "Only text chunks are supported in this message.");
         } else {
@@ -146,9 +157,9 @@ static void assistant_tool_calls(V15* v, const Json* calls) {
     for (int i = 0; calls && calls->t == J_ARR && i < calls->n && !v->failed; ++i) {
         const Json* tc = json_get(calls->v[i], "function") ? json_get(calls->v[i], "function") : calls->v[i];
         const char* name = json_gets(tc, "name");
-        put(v, "[TOOL_CALLS]");
+        put_span(v, "[TOOL_CALLS]");
         put(v, name ? name : "");
-        put(v, "[ARGS]");
+        put_span(v, "[ARGS]");
         const Json* a = json_get(tc, "arguments");
         if (a && a->t == J_STR) put(v, a->s[0] ? a->s : "{}");
         else if (a) json_dump(&v->out, a, 0);
@@ -162,12 +173,14 @@ static void one_message(V15* v, const Json* m, const Json* tools, const char* ef
     if (!strcmp(r, "user")) {
         if (!*emitted) {
             if (tools && tools->t == J_ARR && tools->n) {
-                put(v, "[AVAILABLE_TOOLS]"); json_dump(&v->out, tools, 0); put(v, "[/AVAILABLE_TOOLS]");
+                put_span(v, "[AVAILABLE_TOOLS]"); json_dump(&v->out, tools, 0); put_span(v, "[/AVAILABLE_TOOLS]");
             }
-            put(v, "[MODEL_SETTINGS]{\"reasoning_effort\": \""); put(v, effort); put(v, "\"}[/MODEL_SETTINGS]");
+            put_span(v, "[MODEL_SETTINGS]");
+            put(v, "{\"reasoning_effort\": \""); put(v, effort); put(v, "\"}");
+            put_span(v, "[/MODEL_SETTINGS]");
             *emitted = 1;
         }
-        put(v, "[INST]"); content(v, json_get(m, "content"), 0); put(v, "[/INST]");
+        put_span(v, "[INST]"); content(v, json_get(m, "content"), 0); put_span(v, "[/INST]");
     } else if (!strcmp(r, "assistant")) {
         const Json* c = json_get(m, "content");
         const int empty = !c || c->t == J_NULL || (c->t == J_STR && !c->s[0]) || (c->t == J_ARR && !c->n);
@@ -176,16 +189,20 @@ static void one_message(V15* v, const Json* m, const Json* tools, const char* ef
             fail(v, "Assistant message must have a string or a list of chunks in content or a list of tool calls.");
         content(v, c, 1);
         assistant_tool_calls(v, tc);
-        put(v, "</s>");
+        put_span(v, "</s>");
     } else if (!strcmp(r, "tool")) {
-        put(v, "[TOOL_RESULTS]"); content(v, json_get(m, "content"), 0); put(v, "[/TOOL_RESULTS]");
+        put_span(v, "[TOOL_RESULTS]"); content(v, json_get(m, "content"), 0); put_span(v, "[/TOOL_RESULTS]");
     } else if (!strcmp(r, "system")) {
-        put(v, "[SYSTEM_PROMPT]"); content(v, json_get(m, "content"), 0); put(v, "[/SYSTEM_PROMPT]");
+        put_span(v, "[SYSTEM_PROMPT]"); content(v, json_get(m, "content"), 0); put_span(v, "[/SYSTEM_PROMPT]");
     } else fail(v, "Only user, assistant, system and tool roles are supported, got %s.", r);
 }
 
-char* ct_render_mistral(const Json* messages, const Json* tools, const CtOpts* o, char* err, int errlen) {
-    V15 v = {{0}, err, errlen, 0};
+static char* v15_render(const Json* messages, const Json* tools, const CtOpts* o, CtSpan** spans, int* nspans,
+                        char* err, int errlen) {
+    V15 v;
+    memset(&v, 0, sizeof v);
+    v.err = err;
+    v.errlen = errlen;
     const char* effort = o && o->effort ? o->effort : "high";
     if (err && errlen) err[0] = 0;
     if (strcmp(effort, "low") && strcmp(effort, "high") && strcmp(effort, "max")) {
@@ -199,7 +216,7 @@ char* ct_render_mistral(const Json* messages, const Json* tools, const CtOpts* o
         return NULL;
     }
     buf_puts(&v.out, "");
-    put(&v, "<s>");
+    put_span(&v, "<s>");
     int emitted = 0;
     for (int i = 0; i < messages->n && !v.failed;) {
         const char* r = role_of(messages->v[i]);
@@ -218,9 +235,22 @@ char* ct_render_mistral(const Json* messages, const Json* tools, const CtOpts* o
         json_free(merged);
         i = j;
     }
-    if (v.failed) { free(v.out.p); return NULL; }
+    if (v.failed) { free(v.out.p); free(v.spans); return NULL; }
+    if (spans) { *spans = v.spans; *nspans = v.nspans; }
+    else free(v.spans);
     return buf_take(&v.out);
 }
+
+char* ct_render_mistral(const Json* messages, const Json* tools, const CtOpts* o, char* err, int errlen) {
+    return v15_render(messages, tools, o, NULL, NULL, err, errlen);
+}
+char* ct_render_mistral_spans(const Json* messages, const Json* tools, const CtOpts* o, CtSpan** spans, int* nspans,
+                              char* err, int errlen) {
+    if (spans) *spans = NULL;
+    if (nspans) *nspans = 0;
+    return v15_render(messages, tools, o, spans, nspans, err, errlen);
+}
+void ct_spans_free(CtSpan* spans) { free(spans); }
 
 // OpenAI request messages -> the template's input for v15.  Content chunk lists stay lists (the template joins them),
 // developer becomes system, and the JSON-string tool arguments become objects.

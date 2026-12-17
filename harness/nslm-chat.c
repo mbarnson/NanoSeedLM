@@ -86,19 +86,14 @@ int main(int argc, char** argv) {
         json_push(msgs, m);
     }
     const CtOpts co = {NULL, NULL, cm_effort(&cm, effort), 1, no_think, 0};
-    char* text = cm_render(&cm, msgs, NULL, &co, err, sizeof err);
-    json_free(msgs);
-    if (!text) { fprintf(stderr, "template: %s\n", err); return 2; }
-    int cap = 4096, n;
     int32_t* ids = NULL;
-    for (;;) {
-        ids = (int32_t*) realloc(ids, sizeof(int32_t) * (size_t) cap);
-        n = tok_encode_chat(tok, text, 0, ids, cap);
-        if (n < 0) { fprintf(stderr, "tokenizer: cannot encode the prompt\n"); return 1; }
-        if (n <= cap) break;
-        cap = n;
+    int n = 0;
+    if (cm_encode(&cm, msgs, NULL, &co, tok, &ids, &n, err, sizeof err)) {
+        json_free(msgs);
+        fprintf(stderr, "template: %s\n", err);
+        return 2;
     }
-    free(text);
+    json_free(msgs);
     if (print_ids) {
         for (int i = 0; i < n; ++i) fprintf(stderr, "%s%d", i ? "," : "prompt ids: ", ids[i]);
         fprintf(stderr, "\n");

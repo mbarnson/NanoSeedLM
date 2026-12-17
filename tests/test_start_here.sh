@@ -25,7 +25,7 @@ sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 
 # the real Makefile has the targets that start-here.sh builds on a Mac
 if [ "$(uname -s)" = Darwin ]; then
     check "the Makefile builds nslm-chat, nslm-serve and their metallibs" \
-        'make -C "$repo" -n out/bin/nslm-chat out/bin/nslm-serve out/res/kernels_moe.metallib out/res/kernels_qwen4.metallib >/dev/null 2>&1'
+        'make -C "$repo" -n out/bin/nslm-chat out/bin/nslm-serve out/res/kernels_moe.metallib out/res/kernels_qwen4.metallib out/res/kernels_ml5.metallib >/dev/null 2>&1'
 fi
 
 # stubs. A good toolchain in good/, a missing one in none/ (it comes first on PATH)
