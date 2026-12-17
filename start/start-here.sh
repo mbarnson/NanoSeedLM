@@ -15,7 +15,8 @@ fail() { printf '\n%s\n' "$*" >&2; exit 1; }
 # download GB. NSLM_PACKS: another table
 PACKS=${NSLM_PACKS:-"TCQ4 txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ4 37f93190f0220c749ff5bd81b2153b02bf3c4b49 96 24 128 128
 TCQ3-D4 txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ3-D4 b3bc4f82a7b6d0abfaec07f8619fd5256be97aa2 96 16 96 117
-TCQ3 txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ3 603685c39c0328133872f0c6f9a657bf81def07e 64 12 96 112"}
+TCQ3 txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ3 603685c39c0328133872f0c6f9a657bf81def07e 64 12 96 112
+NemoChonk mistralai/NemoChonk-Nano-95B-A7B-Preview 9cd610c3f4de49ebdaed5ca745acee74757713d6 128 16 128 64"}
 fits() { [ $(($1 * 10)) -ge $(($2 * 9)) ]; }   # a 64 GB PC reports about 62 GB: 90% of a size counts as that size
 
 echo "NanoSeedLM: Qwen3.8-Flash-Next on this machine"
@@ -123,12 +124,13 @@ echo "Packs (KL against BF16: lower is closer to the original model):"
 echo "  TCQ4     0.0415  a GPU of 24 GB or more with 96 to 128 GB of RAM, or a 128 GB Mac (128 GB download)"
 echo "  TCQ3-D4  0.0638  a 16 GB GPU with 96 to 128 GB of RAM, or a 96 GB Mac (117 GB download)"
 echo "  TCQ3     0.0778  a 12 or 16 GB GPU with 64 GB of RAM, or a 96 GB Mac (112 GB download)"
+echo "  NemoChonk  -      Mistral NemoChonk-Nano 95B at base weights: 128 GB RAM, 16 GB VRAM, or a 128 GB Mac (64 GB download)"
 echo "Each pack carries its PLE table at 8 bits. It stays on the disk, and the page cache holds the rows in use."
 pick=${1:-}   # given: no questions
 [ -n "$pick" ] || read -r -p "Pack [$rec] " pick
 pick=${pick:-$rec}
 line=$(awk -v n="$pick" '$1 == n' <<<"$PACKS")
-[ -n "$line" ] || fail "Unknown pack $pick. Use TCQ4, TCQ3-D4 or TCQ3."
+[ -n "$line" ] || fail "Unknown pack $pick. Use TCQ4, TCQ3-D4, TCQ3 or NemoChonk."
 read -r _ repo rev _ <<<"$line"
 root=${2:-}
 [ -n "$root" ] || [ -n "${1:-}" ] || read -r -p "Model folder [$here/models] " root
@@ -288,6 +290,10 @@ rm -f "$hdr"
 pline="# the pack's own 8-bit PLE table (Q4E_PLE_GGUF=FILE reads another, as a GGUF)"   # run-PACK.sh's line for the table
 dline="# MTP drafts: Q4E_DRAFTS=2 Q4E_DRAFT_MIN_P=0.3 (they break even on an RTX 4080)"   # and for the drafts
 [ -n "$mac" ] && dline="export Q4E_DRAFTS=2 Q4E_DRAFT_MIN_P=0.3   # 2 MTP drafts: 32% faster on an M4 Max, the same text"
+if [ "$pick" = NemoChonk ]; then
+    pline="# Mistral NemoChonk-Nano 95B at base weights: MXFP4 routed experts, BF16 for the rest"
+    dline="# no MTP drafts for Mistral Large 5 yet"
+fi
 
 echo
 echo "The pack is ready. One short chat:"

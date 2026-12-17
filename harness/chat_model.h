@@ -8,6 +8,7 @@
 
 typedef struct {
     int qwen;
+    int ml5;                   // Mistral Large 5 (tekken v15): [THINK], [TOOL_CALLS], model settings
     const char* const* tags;   // the thinking tags: ntags opening ones, then their closes
     int ntags;
     int32_t stop[2];           // end of text and end of turn (-1 without a tokenizer)
@@ -15,6 +16,7 @@ typedef struct {
 } ChatModel;
 
 void cm_init(ChatModel* m, int qwen);
+void cm_init_ml5(ChatModel* m);
 // cm_init for the model in dir, with the stop tokens from tok (may be NULL). 0, or -1 with err.
 int cm_open(ChatModel* m, const char* dir, Tok* tok, char* err, int errlen);
 static inline int cm_stop(const ChatModel* m, int32_t t) { return t >= 0 && (t == m->stop[0] || t == m->stop[1]); }

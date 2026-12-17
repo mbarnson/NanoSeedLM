@@ -23,7 +23,7 @@ PY        ?= python3
 NSLM_LIB  := $(wildcard nslm/lib_*.c)
 NSLM_HDRS := $(wildcard nslm/*.h)
 ENGINE    := engine/mova_gpu.m nslm/lib_model_st.c nslm/lib_json.c nslm/lib_mova_cfg.c nslm/lib_mova_ckpt.c nslm/lib_moe.c nslm/lib_format.c nslm/lib_sha256.c
-HARNESS   := harness/platform.c harness/tokenizer.c harness/chat_template.c harness/chat_qwen.c harness/chat_model.c harness/tool_calls.c harness/kv_disk.c harness/sample.c
+HARNESS   := harness/platform.c harness/tokenizer.c harness/chat_template.c harness/chat_qwen.c harness/chat_mistral.c harness/chat_model.c harness/tool_calls.c harness/kv_disk.c harness/sample.c
 HARN_HDRS := $(wildcard harness/*.h)
 ENG_HDRS  := engine/engine_api.h engine/mova_ext.h engine/kernels_moe.metal nslm/model_st.h nslm/json.h nslm/mova_cfg.h nslm/mova_ckpt.h nslm/lfsr.h \
              engine/engine_mova.h engine/engine_qwen4.h engine/engine_api_fns.h engine/engine_unname.h engine/qwen4_eng.h \
@@ -36,11 +36,12 @@ ENG_TOOLS := nslm-chat nslm-serve nslm-mova-smoke nslm-mova-gen nslm-mova-score 
 TOOLS     := $(addprefix $(BIN)/,$(ENG_TOOLS) nslm-mova-bench nslm-mova-kbench nslm-moe nslm-dense nslm-mova-pack nslm-qwen4-pack nslm-qwen4-emulate nslm-bits-probe nslm-cpu-seed-bench \
                              nslm-qwen4-gen)
 C_TESTS   := $(filter-out tests/test_engine.c tests/test_engine_formats.c tests/test_serve_splitter.c tests/test_search_gpu.c tests/test_search4_gpu.c tests/test_searchc_gpu.c tests/test_searchp_gpu.c tests/test_trellis_gpu.c tests/test_tq_mv_gpu.c \
-                            tests/test_mova_kernels.c tests/test_qwen4_kernels.c tests/test_ml5_kernels.c tests/test_ml5_mxfp4_cuda.c tests/test_ml5_engine.c \
+                            tests/test_mova_kernels.c tests/test_qwen4_kernels.c tests/test_ml5_kernels.c tests/test_ml5_mxfp4_cuda.c tests/test_ml5_engine.c tests/test_ml5_greedy.c tests/test_ml5_tokenizer.c tests/test_ml5_template.c \
                             tests/test_qwen4_engine.c tests/test_qwen4_api.c tests/test_qwen4_mtp.c tests/test_qwen4_api_mtp.c tests/test_qwen4_pick.c tests/test_engine_dispatch.c tests/test_qwen4_metal.c,$(wildcard tests/test_*.c))
 TESTS     := $(patsubst tests/%.c,$(BIN)/%,$(C_TESTS)) $(BIN)/test_engine $(BIN)/test_serve_splitter $(BIN)/test_search_gpu \
              $(BIN)/test_search4_gpu $(BIN)/test_searchp_gpu $(BIN)/test_mova_kernels $(BIN)/test_qwen4_kernels $(BIN)/test_ml5_kernels $(BIN)/test_ml5_mxfp4_cuda $(BIN)/test_ml5_engine $(BIN)/test_qwen4_metal \
-             $(BIN)/test_qwen4_mtp $(BIN)/test_qwen4_api_mtp $(BIN)/test_qwen4_pick $(BIN)/test_trellis_gpu
+             $(BIN)/test_qwen4_mtp $(BIN)/test_qwen4_api_mtp $(BIN)/test_qwen4_pick $(BIN)/test_trellis_gpu \
+             $(BIN)/test_ml5_tokenizer $(BIN)/test_ml5_template $(BIN)/test_ml5_greedy
 
 .PHONY: all build test test-mlx clean
 all: build
@@ -151,6 +152,9 @@ $(BIN)/test_%: tests/test_%.c $(LIB_O) $(NSLM_HDRS)
 $(BIN)/test_chat_template $(BIN)/test_tool_calls $(BIN)/test_tokenizer $(BIN)/test_kv_disk $(BIN)/test_qwen4_template $(BIN)/test_qwen4_tools $(BIN)/test_sample: $(BIN)/test_%: tests/test_%.c $(HARN_O) $(LIB_O) tests/data/template_golden.json
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $< $(HARN_O) $(LIB_O) $(HLIBS) -o $@ -lm
+$(BIN)/test_ml5_tokenizer $(BIN)/test_ml5_template: $(BIN)/test_%: tests/test_%.c $(HARN_O) $(LIB_O) tests/data/ml5_tokenizer_golden.json tests/data/ml5_template_golden.json
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $< $(HARN_O) $(LIB_O) $(HLIBS) -o $@ -lm
 $(BIN)/test_engine: tests/test_engine.c $(ENG_O) $(LIB_O) $(ENG_HDRS) $(RES)/kernels_moe.metallib
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $< $(ENG_O) $(LIB_O) $(LIBS) -lpthread -o $@
@@ -197,6 +201,9 @@ $(BIN)/test_qwen4_metal: tests/test_qwen4_metal.c $(Q4E_O) $(LIB_O) $(NSLM_HDRS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $< $(Q4E_O) $(LIB_O) $(LIBS) -lm -lpthread -o $@
 $(BIN)/test_ml5_engine: tests/test_ml5_engine.c $(ML5_O) $(LIB_O) $(NSLM_HDRS) engine/ml5_eng.h $(RES)/kernels_ml5.metallib
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $< $(ML5_O) $(LIB_O) $(LIBS) -lm -lpthread -o $@
+$(BIN)/test_ml5_greedy: tests/test_ml5_greedy.c $(ML5_O) $(LIB_O) $(NSLM_HDRS) engine/ml5_eng.h $(RES)/kernels_ml5.metallib
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $< $(ML5_O) $(LIB_O) $(LIBS) -lm -lpthread -o $@
 # the MTP head on the Metal engine: the same test as the CUDA build's

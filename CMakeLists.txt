@@ -120,7 +120,7 @@ target_include_directories(test_sample PRIVATE engine nslm)
 target_link_libraries(test_sample ${PLATFORM_LIBS})
 add_test(NAME test_sample COMMAND test_sample WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 foreach(t chat_template tool_calls qwen4_template qwen4_tools)
-  add_executable(test_${t} tests/test_${t}.c harness/chat_template.c harness/chat_qwen.c harness/tool_calls.c)
+  add_executable(test_${t} tests/test_${t}.c harness/chat_template.c harness/chat_qwen.c harness/chat_mistral.c harness/tool_calls.c)
   target_link_libraries(test_${t} nslm)
   add_test(NAME test_${t} COMMAND test_${t} WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endforeach()
@@ -137,7 +137,7 @@ add_test(NAME test_tq_mv_gpu COMMAND test_tq_mv_gpu WORKING_DIRECTORY ${CMAKE_SO
 set_tests_properties(test_tq_mv_gpu PROPERTIES SKIP_RETURN_CODE 77)   # 77: no GPU
 
 # ---- the tools ------------------------------------------------------------------------------------------------------
-add_library(nslm_harness STATIC harness/platform.c harness/tokenizer.c harness/chat_template.c harness/chat_qwen.c harness/chat_model.c harness/tool_calls.c harness/kv_disk.c harness/sample.c
+add_library(nslm_harness STATIC harness/platform.c harness/tokenizer.c harness/chat_template.c harness/chat_qwen.c harness/chat_mistral.c harness/chat_model.c harness/tool_calls.c harness/kv_disk.c harness/sample.c
             $<IF:$<BOOL:${APPLE}>,harness/telemetry.m,harness/telemetry_nvml.c>)
 target_include_directories(nslm_harness PUBLIC harness engine)   # engine: the API headers (qwen4_ext.h)
 if(WIN32)
@@ -275,6 +275,23 @@ add_test(NAME test_tokenizer COMMAND test_tokenizer WORKING_DIRECTORY ${CMAKE_SO
 set_tests_properties(test_tokenizer PROPERTIES SKIP_RETURN_CODE 77)
 if(NSLM_MODEL_DIR)
   set_tests_properties(test_tokenizer PROPERTIES ENVIRONMENT "MOVA_DIR=${NSLM_MODEL_DIR}")
+endif()
+# the Mistral v15 tekken tokenizer and chat template: -DNSLM_ML5_DIR=<a NemoChonk-Nano snapshot with tekken.json>
+set(NSLM_ML5_DIR "" CACHE PATH "a NanoSeedLM Mistral Large 5 snapshot folder for the ML5 tests")
+add_executable(test_ml5_tokenizer tests/test_ml5_tokenizer.c)
+target_link_libraries(test_ml5_tokenizer nslm_harness)
+add_test(NAME test_ml5_tokenizer COMMAND test_ml5_tokenizer WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(test_ml5_tokenizer PROPERTIES SKIP_RETURN_CODE 77)
+add_executable(test_ml5_template tests/test_ml5_template.c)
+target_link_libraries(test_ml5_template nslm_harness)
+add_test(NAME test_ml5_template COMMAND test_ml5_template WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(test_ml5_template PROPERTIES SKIP_RETURN_CODE 77)
+add_executable(test_ml5_greedy tests/test_ml5_greedy.c)
+target_link_libraries(test_ml5_greedy nslm_engine)
+add_test(NAME test_ml5_greedy COMMAND test_ml5_greedy WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(test_ml5_greedy PROPERTIES SKIP_RETURN_CODE 77)
+if(NSLM_ML5_DIR)
+  set_tests_properties(test_ml5_tokenizer test_ml5_template test_ml5_greedy PROPERTIES ENVIRONMENT "ML5_DIR=${NSLM_ML5_DIR}")
 endif()
 add_executable(test_kv_disk tests/test_kv_disk.c)
 target_link_libraries(test_kv_disk nslm_harness)

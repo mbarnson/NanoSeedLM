@@ -9,6 +9,8 @@ extern "C" {
 typedef struct Tok Tok;
 
 Tok* tok_open(const char* tokenizer_json, char* err, int errlen);
+// Opens DIR/tokenizer.json, else DIR/tekken.json (Mistral v13+); NULL with err when neither exists.
+Tok* tok_open_model(const char* dir, char* err, int errlen);
 void tok_close(Tok* t);
 int tok_bos(Tok* t);   // id of the BOS token (<|begin_of_text|>)
 
@@ -16,6 +18,11 @@ int tok_bos(Tok* t);   // id of the BOS token (<|begin_of_text|>)
 // BOS unless the encoded text already starts with it: BOS is never doubled.  Returns the count (written up to cap;
 // call again with a larger buffer if the count exceeds cap), or -1 on error.
 int tok_encode(Tok* t, const char* text, int add_bos, int32_t* out, int cap);
+
+// The same with the special-token strings of a chat template mapped to their ids.  For an HF tokenizer this is
+// tok_encode.  For tekken.json, tok_encode treats its special strings as tiktoken does (ordinary bytes), and this
+// maps them: a template's [INST], [THINK] or [TOOL_CALLS] becomes one token.
+int tok_encode_chat(Tok* t, const char* text, int add_bos, int32_t* out, int cap);
 
 // Decodes ids to UTF-8 (added tokens as their text).  Returns a malloc'd string.  *valid is set to 0 when the bytes
 // were not valid UTF-8.

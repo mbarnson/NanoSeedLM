@@ -5,11 +5,16 @@
 Hugging Face snapshot, with the weights as Mistral ships them: MXFP4 routed experts, BF16 for the rest. The first
 version is text only. Seeds and trellis codes come later (Matt, 2026-12-17). The CUDA engine follows at parity.
 
-**Status.** NC1 and NC2 done: gate NA items 1 and 2 pass, items 3 and 4 fail as pre-registered (item 4: Mistral's
-vLLM fork agrees on the top token at 96.4%, and at 98.1% with its MXFP8 weights; each remaining difference is a near
-tie, read [the vLLM reference](../results/2026-12-17-ml5-vllm-reference.md)). Gate NB passes. Read
-[the golden and the C reference](../results/2026-12-17-ml5-golden-and-reference.md). NC4 started: the kernel contract
-(`kt_ml5_*`, `MF_MXFP4`) is on `mac/ml5`, and pc-cuda can write the CUDA kernels against it.
+**Status.** NC1, NC2 and the Metal kernels of NC4 are done. Gate NA items 1 and 2 pass. Items 3 and 4 fail as
+pre-registered (item 4: Mistral's vLLM fork agrees on the top token at 96.4%, and at 98.1% with its MXFP8 weights;
+each remaining difference is a near tie, read [the vLLM reference](../results/2026-12-17-ml5-vllm-reference.md)).
+Gate NB passes. Read [the golden and the C reference](../results/2026-12-17-ml5-golden-and-reference.md). NC5: the
+Metal engine runs the real model. Gate NE's mean-KL limit passes on the BF16-cache golden (5.2e-5 over 421
+positions) and its 2-prompt greedy check passes (59 of 59 and 128 of 128 tokens); the remaining top-token change is a
+router near tie. Read
+[the Metal engine result](../results/2026-12-17-ml5-metal-engine.md). NC3 and NC6 are in review on `mac/ml5`: the
+tekken tokenizer and v15 template tests pass, and nslm-chat and nslm-serve answer the real model. NC9 has a CUDA
+engine on `pc/ml5`. Nothing is merged.
 
 ## Why
 
@@ -78,10 +83,10 @@ serves them in BF16. We use BF16, the more exact form.
 |---|---|---|
 | NC1 | Done. `tools/ml5_golden.py`: a float32 torch forward from the fork's code. A tiny random model in the snapshot's format (`tests/data/ml5_tiny`) with its logits. Logits of the real model for 4 prompts | NA |
 | NC2 | Done. C: the `params.json` reader (`nslm/ml5_cfg.h`), MXFP4 tensors in `nslm/model_st.h`, the operations (`nslm/ml5_ops.h`), the CPU forward (`nslm/ml5_ref.h`), `test_ml5_ref` | NB |
-| NC3 | A `tekken.json` reader in `harness/tokenizer.c`. Golden IDs from mistral-common | NC |
+| NC3 | In review on `mac/ml5`: a `tekken.json` reader in `harness/tokenizer.c`, with golden IDs from mistral-common | NC |
 | NC4 | Started: the contract in `tests/kernel_backend.h`. Metal kernels with C references in `test_ml5_kernels`: MXFP4 mat-vec and GEMM, GDP steps, the gated norm, the residual read and write, MQA, clamped ReLU², the router | ND |
-| NC5 | `engine/ml5_gpu.m`, `nslm-ml5-gen`. `engine/engine.c` picks ML5 when the folder has a `params.json` with `gdp` | NE |
-| NC6 | The v15 chat format: reasoning effort, `[THINK]` spans, tool calls. `nslm-chat` and `nslm-serve` | NF |
+| NC5 | `engine/ml5_gpu.m`, `nslm-ml5-gen`. `engine/engine.c` picks ML5 when the folder has a `params.json` with `gdp` | NE: mean KL and 2-prompt greedy check pass |
+| NC6 | In review on `mac/ml5`: the v15 chat format, reasoning effort, `[THINK]` spans, tool calls, `nslm-chat` and `nslm-serve` | NF |
 | NC7 | The DSA indexer, for prompts longer than 2048 tokens | NG |
 | NC8 | MTP drafts | NH |
 | NC9 | CUDA kernels and engine (pc-cuda) | ND and NE on the RTX 4080 |

@@ -36,6 +36,30 @@ static void expect(const char* name, const char* text, const char* want_visible,
     json_free(tools);
 }
 
+static void expect_mistral(const char* name, const char* text, const char* want_visible, const char* want_calls) {
+    Json* tools = json_parse(TOOLS, strlen(TOOLS), NULL, 0);
+    char* vis = NULL;
+    Json* calls = NULL;
+    char err[256];
+    const int rc = tc_parse_mistral(text, tools, &vis, &calls, err, sizeof err);
+    if (!want_calls) {
+        if (rc == 0) { fprintf(stderr, "FAIL %s: parsed, want an error\n", name); ++fails; }
+    } else if (rc) {
+        fprintf(stderr, "FAIL %s: %s\n", name, err);
+        ++fails;
+    } else {
+        char* got = json_dumps(calls, 1);
+        if (strcmp(got, want_calls) || strcmp(vis, want_visible)) {
+            fprintf(stderr, "FAIL %s\n  calls %s\n  want  %s\n  visible \"%s\" want \"%s\"\n", name, got, want_calls, vis, want_visible);
+            ++fails;
+        }
+        free(got);
+    }
+    free(vis);
+    json_free(calls);
+    json_free(tools);
+}
+
 int main(void) {
     expect("xml",
            "<ifm|tool_calls>\n<ifm|tool_call>get_weather\n<ifm|arg_key>location</ifm|arg_key>\n<ifm|arg_value>Paris, FR"
@@ -66,6 +90,15 @@ int main(void) {
            "</ifm|arg_value>junk<ifm|arg_key>b</ifm|arg_key><ifm|arg_value>2</ifm|arg_value></ifm|tool_call></ifm|tool_calls>",
            NULL, NULL);
     expect("empty_group", "<ifm|tool_calls>\n</ifm|tool_calls>", NULL, NULL);
+    expect_mistral("mistral", "Check.\n[TOOL_CALLS]get_weather[ARGS]{\"location\": \"Paris\", \"days\": 2}",
+                   "Check.\n", "[{\"name\":\"get_weather\",\"arguments\":{\"location\":\"Paris\",\"days\":2}}]");
+    expect_mistral("mistral_two",
+                   "[TOOL_CALLS]get_weather[ARGS]{\"location\": \"Paris\"}[TOOL_CALLS]search[ARGS]{\"query\": \"a b\"}",
+                   "", "[{\"name\":\"get_weather\",\"arguments\":{\"location\":\"Paris\"}},"
+                       "{\"name\":\"search\",\"arguments\":{\"query\":\"a b\"}}]");
+    expect_mistral("mistral_no_calls", "Just text.", "Just text.", "[]");
+    expect_mistral("mistral_no_args", "[TOOL_CALLS]get_weather", NULL, NULL);
+    expect_mistral("mistral_bad_args", "[TOOL_CALLS]get_weather[ARGS]{not json", NULL, NULL);
     printf("test_tool_calls: %s\n", fails ? "FAIL" : "PASS");
     return fails != 0;
 }
