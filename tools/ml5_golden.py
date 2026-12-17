@@ -13,6 +13,7 @@
 #   python tools/ml5_golden.py nll SNAP IDS.json [--mxfp8]                     mean NLL of each list (gate NA 1)
 #   python tools/ml5_golden.py greedy SNAP IDS.json N [--mxfp8]                N greedy tokens after each list (NA 2)
 #   python tools/ml5_golden.py agree SNAP IDS.json                             top tokens, BF16 against MXFP8 (NA 3)
+#   --w8: only the weights with a qscale_weight in MXFP8, their inputs not (vLLM's Hopper path: HummingMxfp8LinearKernel)
 import json
 import math
 import os
@@ -86,9 +87,9 @@ def l2n(x):   # FLA l2norm: x / sqrt(sum x^2 + 1e-6)
 
 
 class ML5:
-    def __init__(self, d, mxfp8=False):
+    def __init__(self, d, mxfp8=False, w8=False):
         self.p = p = json.load(open(os.path.join(d, "params.json")))
-        self.ck, self.mxfp8, self.w = Ckpt(d), mxfp8, {}
+        self.ck, self.mxfp8, self.w8, self.w = Ckpt(d), mxfp8, w8 or mxfp8, {}
         self.d, self.eps = p["dim"], p["norm_eps"]
         self.nh, self.hd, self.nkv = p["n_heads"], p["head_dim"], p["n_kv_heads"]
         g = p["gdp"]
@@ -129,7 +130,7 @@ class ML5:
     def W(self, k):
         if k not in self.w:
             t = self.ck.raw(k).float()
-            if self.mxfp8 and k.endswith(".weight") and self.ck.has(k[:-7] + ".qscale_weight"):
+            if self.w8 and k.endswith(".weight") and self.ck.has(k[:-7] + ".qscale_weight"):
                 t = fp8_weight(t, self.ck.raw(k[:-7] + ".qscale_weight").float())
             self.w[k] = t
         return self.w[k]
@@ -475,8 +476,8 @@ def prompts(snap, out):
 
 
 def main(a):
-    mxfp8 = "--mxfp8" in a
-    a = [x for x in a if x != "--mxfp8"]
+    mxfp8, w8 = "--mxfp8" in a, "--w8" in a
+    a = [x for x in a if x not in ("--mxfp8", "--w8")]
     if a[0] == "tiny":
         return tiny(a[1])
     if a[0] == "prompts":
@@ -484,7 +485,7 @@ def main(a):
     torch.set_grad_enabled(False)
     lists = json.load(open(a[2]))["ids"]
     if a[0] == "logits":
-        model = ML5(a[1], mxfp8)
+        model = ML5(a[1], mxfp8, w8)
         save_file({f"logits{i}": model.forward(ids, {}) for i, ids in enumerate(lists)} |
                   {f"ids{i}": torch.tensor(ids, dtype=torch.int32) for i, ids in enumerate(lists)}, a[3])
     elif a[0] == "nll":

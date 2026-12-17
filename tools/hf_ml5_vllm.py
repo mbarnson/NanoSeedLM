@@ -74,7 +74,16 @@ def compare(log, golden, greedy=None):
     from safetensors.torch import load_file
     g = load_file(golden)
     ref, gen = {}, {}
-    for line in open(log, errors="replace"):
+    lines, buf = [], ""
+    for raw in open(log, errors="replace"):   # HF's job logs cut lines at 16384 characters: join the pieces
+        raw = raw.rstrip("\n")
+        if buf and not raw:   # an empty line inside a cut record
+            continue
+        buf += raw
+        if len(raw) != 16384:
+            lines.append(buf)
+            buf = ""
+    for line in lines + ([buf] if buf else []):
         i = line.find("ML5REF ")
         if i >= 0:
             d = json.loads(line[i + 7:])

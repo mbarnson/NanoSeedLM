@@ -980,3 +980,10 @@ The float32 torch golden of the vLLM fork's code has an NLL of 1.34 nats per tok
 answers are correct. The C reference matches it to a KL below 1e-9 at 421 positions (`c35236f`). MXFP8 emulation keeps
 the top token at 93.1%, below the 95% of gate NA, with the same NLL, so the engines use BF16. Read
 [the result](results/2026-12-17-ml5-golden-and-reference.md).
+
+## [2026-12-17] result | NemoChonk-Nano: Mistral's vLLM fork against our golden
+
+Mistral's vLLM fork on one HF Jobs H200 agrees with our float32 golden on the top token at 96.4% of 421 positions,
+below the 99% of gate NA item 4. vLLM on Hopper serves the scaled projections with MXFP8 weights. With the same
+weights the golden agrees at 98.1%, and each of the 8 remaining differences is a near tie. Three runs cost about
+$0.80. Read [the result](results/2026-12-17-ml5-vllm-reference.md).

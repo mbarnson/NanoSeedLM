@@ -5,7 +5,9 @@
 Hugging Face snapshot, with the weights as Mistral ships them: MXFP4 routed experts, BF16 for the rest. The first
 version is text only. Seeds and trellis codes come later (Matt, 2026-12-17). The CUDA engine follows at parity.
 
-**Status.** NC1 and NC2 done: gate NA items 1 and 2 pass, item 3 fails, item 4 waits for Matt. Gate NB passes. Read
+**Status.** NC1 and NC2 done: gate NA items 1 and 2 pass, items 3 and 4 fail as pre-registered (item 4: Mistral's
+vLLM fork agrees on the top token at 96.4%, and at 98.1% with its MXFP8 weights; each remaining difference is a near
+tie, read [the vLLM reference](../results/2026-12-17-ml5-vllm-reference.md)). Gate NB passes. Read
 [the golden and the C reference](../results/2026-12-17-ml5-golden-and-reference.md). NC4 started: the kernel contract
 (`kt_ml5_*`, `MF_MXFP4`) is on `mac/ml5`, and pc-cuda can write the CUDA kernels against it.
 
