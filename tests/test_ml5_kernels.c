@@ -109,6 +109,18 @@ static void route_case(int tiny, int T) {   // with ties: a few experts share th
     free(lg); free(bias); free(ids); free(ids_k); free(wt); free(wt_k);
 }
 
+static void resnorm_case(void) {
+    enum { N = 68, T = 3 };
+    float x[N*T], ref[N*T], add[N*T], w[N], want[N*T], got[N*T];
+    for (int i = 0; i < N*T; ++i) { ref[i] = x[i] = (i % 13) - 6; add[i] = i * .25f; w[i%N] = (i%N)*.02f; }
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass) for (int i = 0; i < N*T; ++i) ref[i] += add[i];
+        for (int i = 0; i < T; ++i) ml5_rmsnorm(ref+i*N, N, w, 1e-5f, want+i*N);
+        int rc = kt_ml5_resnorm(x, pass ? add : NULL, N, w, 1e-5f, got, T);
+        CHECK(!rc && !memcmp(x, ref, sizeof x) && rel(got, want, N*T) < 1e-5, "residual norm pass %d", pass);
+    }
+}
+
 static void crelu2_ln_case(void) {
     const int n = 3 * 4096;
     float *x = rnd((size_t) n, -40, 40), *x_k = fdup(x, (size_t) n);
@@ -210,6 +222,7 @@ int main(void) {
     route_case(1, 4);
     route_case(0, 6);
     crelu2_ln_case();
+    resnorm_case();
     ix_attend_case(1, 24, 0, 24);      // the tiny prompt: rows past the top 6 select
     ix_attend_case(0, 300, 0, 300);    // a prompt below the top 2048: every key
     ix_attend_case(0, 2600, 2590, 10);   // decode-sized rows past the top 2048

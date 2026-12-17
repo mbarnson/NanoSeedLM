@@ -1,14 +1,16 @@
 // engine/ml5_api.c - engine_api.h over the Mistral Large 5 engine (engine/ml5_eng.h), one sequence slot. A prompt that
 // extends what the engine holds continues its recurrent state; other prompts and rewinds compute from the start.
-// The same shape as engine/qwen4_api.c, without MTP drafts (plan nemochonk-nano NC8 adds them).
+// MTP proposes a chain. Only the target sampler decides which tokens enter the history.
 #include "engine_ml5.h"
 #include "engine_api.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "ml5_eng.h"
+#include "ml5_policy.h"
 #include "qwen4_ext.h"   // EngPick, eng_generate_pick (renamed by engine_ml5.h)
 
 struct Eng {   // M5Api: hist[0 .. n) committed; the engine holds hist[0 .. at), at = n - 1, or n after eng_step
@@ -17,6 +19,8 @@ struct Eng {   // M5Api: hist[0 .. n) committed; the engine holds hist[0 .. at),
     int32_t* hist;
     float* last;   // the logits of hist[at - 1] while has_last
     int has_last;
+    int limit, adaptive;
+    M5Policy policy;
     char desc[192];
 };
 
@@ -51,6 +55,7 @@ static int begin(M5Api* e, int seq, const int32_t* ids, int n, int* reused) {
     memmove(e->hist, ids, sizeof(int32_t) * (size_t) n);
     e->n = n;
     e->has_last = 0;
+    memset(&e->policy, 0, sizeof e->policy);
     if (reused) *reused = e->at;
     return 0;
 }
@@ -61,15 +66,40 @@ Eng* eng_open(const EngOpts* o, char* err, int errlen) {
                  o->kv_format);
         return NULL;
     }
-    M5EOpts mo = {(int) (o->kv_tokens > 0 ? o->kv_tokens : 4096), 0, o->resource_dir};
+    const char* mode = o->ml5_mtp ? o->ml5_mtp : getenv("ML5_MTP");
+    int depth = -1, adaptive = 1;
+    if (mode) {
+        if (!strcmp(mode, "off") || !strcmp(mode, "0")) depth = 0;
+        else if (!strcmp(mode, "auto") || !strcmp(mode, "on")) depth = 3;
+        else if (*mode >= '1' && *mode <= '3' && !mode[1]) { depth = *mode - '0'; adaptive = 0; }
+        else {
+            snprintf(err, (size_t) errlen, "ML5_MTP or --mtp must be auto, on, off, 1, 2 or 3");
+            return NULL;
+        }
+    }
+    M5EOpts mo = {(int) (o->kv_tokens > 0 ? o->kv_tokens : 4096), 0, o->resource_dir, depth};
     M5Api* e = (M5Api*) calloc(1, sizeof *e);
-    if (!e || !(e->m = m5e_open(o->model_dir, &mo, err, errlen))) { free(e); return NULL; }
+    if (!e) { snprintf(err, (size_t) errlen, "out of memory"); return NULL; }
+    e->m = m5e_open(o->model_dir, &mo, err, errlen);
+    if (!e->m && depth == -1) {
+        // An implicit default must not make an otherwise usable target fail to fit.
+        fprintf(stderr, "ML5: %s. Retrying without MTP.\n", err);
+        mo.mtp = 0;
+        err[0] = 0;
+        e->m = m5e_open(o->model_dir, &mo, err, errlen);
+    }
+    if (!e->m) { free(e); return NULL; }
+    e->limit = m5e_drafts(e->m);
+    e->adaptive = e->limit && adaptive;
     const Ml5Cfg* c = m5e_cfg(e->m);
     e->vocab = c->vocab;
     e->max_pos = mo.max_pos;
-    if (!(e->last = (float*) malloc(sizeof(float) * (size_t) e->vocab))) { eng_close(e); snprintf(err, (size_t) errlen, "out of memory"); return NULL; }
+    if (!(e->last = (float*) malloc(sizeof(float) * (size_t) e->vocab * (e->limit+1)))) { eng_close(e); snprintf(err, (size_t) errlen, "out of memory"); return NULL; }
     snprintf(e->desc, sizeof e->desc, "Mistral Large 5: %d blocks, %d experts (MXFP4), one sequence of %d positions", c->n_blocks,
              c->n_exp, e->max_pos);
+    size_t len = strlen(e->desc);
+    if (e->limit) snprintf(e->desc+len, sizeof e->desc-len, ", MTP %s %d", e->adaptive ? "adaptive up to" : "fixed", e->limit);
+    else snprintf(e->desc+len, sizeof e->desc-len, ", MTP off");
     return e;
 }
 void eng_close(Eng* e) {
@@ -124,29 +154,74 @@ static int amax(const float* l, int n) {   // ties: the lowest id
     for (int v = 1; v < n; ++v) if (l[v] > x) { x = l[v]; b = v; }
     return b;
 }
+int m5_eng_draft_limit(Eng* e) { return e->limit; }
 int eng_draft_sampling(Eng* e, float temp, uint64_t seed) { (void) e; (void) temp; (void) seed; return 0; }
-// Each token is pick's choice from the logits of the token before it (no drafts yet). pick returns -1 at a stop, which
-// is not committed. The last committed token waits uncomputed (at == n - 1), as after eng_push.
-int eng_generate_pick(Eng* e, int seq, int n_new, EngPick pick, void* ctx, int32_t* out, EngStats* st) {
-    if (seq || n_new < 0 || !pick) return -1;
-    int j = 0, rc = 0;
-    int64_t fw = 0;
+
+static double timestamp(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double) ts.tv_sec + 1e-9 * ts.tv_nsec;
+}
+
+// The target draws once per emitted token, with the same RNG stream as ordinary decoding.
+// Stop tokens are consumed by the sampler but never enter the committed history.
+static int generate(Eng* e, int seq, int n_new, EngPick pick, void* ctx, int32_t* out, EngStats* st,
+                    int one_forward, int ar) {
+    if (seq || n_new < 0 || !pick || (n_new && !out)) return -1;
+    int j = 0;
     while (j < n_new) {
-        if (e->n < 1 || e->at < e->n - 1 || e->n >= e->max_pos || reserve(e, e->n + 1)) { rc = -1; break; }
-        if (fwd(e, e->n, 1)) { rc = -1; break; }
-        ++fw;
-        const int32_t t = pick(ctx, e->last, e->vocab, -1, NULL);
-        if (t < 0) break;   // a stop
-        out[j++] = e->hist[e->n++] = t;
-        e->has_last = 0;
+        if (e->n < 1 || e->at < e->n - 1 || e->n >= e->max_pos) return -1;
+        int room = n_new - j;
+        if (room > e->max_pos - e->n) room = e->max_pos - e->n;
+        int ready = !ar && e->at > 0 && e->at == e->n-1;
+        int k = !ready ? 0 : e->adaptive ? m5_depth(&e->policy) : e->limit;
+        int measure = ready && e->adaptive && k < room;
+        if (k >= room) k = room - 1;
+        if (reserve(e, e->n + k + 1)) return -1;
+        double start = measure ? timestamp() : 0;
+        int32_t batch[ENG_MAX_DRAFTS + 1];
+        if (k) {
+            if (m5e_verify(e->m, e->hist[e->at], k, batch, e->last)) return fail_reset(e);
+        } else if (fwd(e, e->n, 1) || !e->has_last) return -1;
+        int used = 0, matched = 0, stop = 0;
+        while (used <= k) {
+            const float* row = e->last + (size_t) used * e->vocab;
+            ++used;
+            int32_t t = pick(ctx, row, e->vocab, -1, NULL);
+            if (t < 0) { stop = 1; break; }
+            if (t >= e->vocab) return fail_reset(e);
+            out[j++] = e->hist[e->n++] = t;
+            if (used > k || t != batch[used]) break;
+            ++matched;
+        }
+        if (k) {
+            if (m5e_commit(e->m, used)) return fail_reset(e);
+            e->at += used;
+            if (stop && used > 1) memcpy(e->last, e->last + (size_t) (used-1) * e->vocab, sizeof(float) * e->vocab);
+        }
+        e->has_last = stop;
+        if (measure && !stop) m5_observe(&e->policy, k, matched, timestamp()-start);
+        if (st) {
+            st->tokens += used-stop;
+            ++st->forwards;
+            st->rows += k+1;
+            ++st->cycles;
+            st->proposals += k;
+            st->accepted += matched;
+        }
+        if (stop || one_forward) break;
     }
-    if (st) { st->tokens += j; st->forwards += fw; st->rows += fw; st->cycles += j; }
-    return rc ? -1 : j;
+    return j;
+}
+int eng_generate_pick(Eng* e, int seq, int n_new, EngPick pick, void* ctx, int32_t* out, EngStats* st) {
+    return generate(e, seq, n_new, pick, ctx, out, st, 0, 0);
+}
+int m5_eng_generate_chunk(Eng* e, int seq, int n_new, EngPick pick, void* ctx, int32_t* out, EngStats* st) {
+    return generate(e, seq, n_new, pick, ctx, out, st, 1, 0);
 }
 static int32_t pick_max(void* ctx, const float* l, int V, int32_t draft, const EngDraftQ* q) { (void) ctx; (void) draft; (void) q; return amax(l, V); }
 int eng_generate(Eng* e, const int* seqs, int nseq, int n_new, int mode, int32_t* out, EngStats* st) {
-    (void) mode;   // every mode commits greedy decode's tokens
-    return nseq != 1 || eng_generate_pick(e, seqs[0], n_new, pick_max, NULL, out, st) != n_new ? -1 : 0;
+    return nseq != 1 || generate(e, seqs[0], n_new, pick_max, NULL, out, st, 0, mode == ENG_MODE_AR) != n_new ? -1 : 0;
 }
 
 int64_t eng_kv_bytes(Eng* e) { (void) e; return 0; }   // no KV files: the recurrent state is not in the KV cache

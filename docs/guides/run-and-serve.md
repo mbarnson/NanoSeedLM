@@ -73,6 +73,28 @@ build\bin\nslm-chat --model MODEL_DIR "Why do tide pools matter?"        # Windo
 | `--temp`, `--seed` | Sampling |
 | `--prompt-file FILE` | A long prompt from a file |
 
+### NemoChonk multi-token prediction
+
+Both `nslm-chat` and `nslm-serve` use multi-token prediction (MTP) on CUDA and Metal when the head fits.
+The head proposes up to three tokens. The target sampler verifies them in order and chooses each output token.
+Each request measures cycle time and acceptance. It can pause drafts and try them again as the context changes.
+
+| Option | Effect |
+|---|---|
+| `--mtp on` or `--mtp auto` | Require MTP and select zero to three drafts per step |
+| `--no-mtp` or `--mtp off` | Load only the target and free more memory for its cache |
+| `--mtp 1`, `--mtp 2`, `--mtp 3` | Use a fixed depth up to the remaining token budget |
+
+To change the server setting, restart the server with the new option.
+For a launcher, set [`ML5_MTP`](../reference/env.md) before you start it.
+An explicit option takes priority. With no setting, the engine can open the target alone if the head cannot load.
+The startup message gives the active mode.
+
+```bash
+nslm-chat --model MODEL_DIR --mtp on "Explain how a trie works."
+nslm-serve --model MODEL_DIR --no-mtp --port 8080
+```
+
 ## Serve
 
 ```bash

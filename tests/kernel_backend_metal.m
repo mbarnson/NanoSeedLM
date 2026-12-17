@@ -1014,8 +1014,8 @@ int kt_ml5_gdp(const Ml5Cfg* c, const Ml5GdpW* w, const float* raw, const float*
     id<MTLBuffer> wb = buf(w->conv_w, 4 * (size_t) C * c->g_conv), Ab = buf(w->A_log, 4 * (size_t) H), db = buf(w->dt_bias, 4 * (size_t) H),
                   nb = buf(w->norm_w, 4 * (size_t) H * dv), rb = buf(raw, 4 * (size_t) ld * T), cb = buf(conv, 4 * nc),
                   Sb = buf(S, 4 * ns), cvb = buf(NULL, 4 * (size_t) C * T), yb = buf(NULL, 4 * (size_t) H * dv * T);
-    const Ml5ConvArgs ca = {C, c->g_conv, T, ld, {0, 0, 0, 0}};
-    const Ml5GdpArgs ga = {H, dk, dv, c->g_hh, T, ld, (int) ao, (int) bo};
+    const Ml5ConvArgs ca = {C, c->g_conv, T, ld, 0, {0, 0, 0}};
+    const Ml5GdpArgs ga = {H, dk, dv, c->g_hh, T, ld, (int) ao, (int) bo, 0};
     const Ml5GNormArgs na = {H, dv, T, ld, (int) zo, c->eps, {0, 0}};
     if (run(^(id<MTLComputeCommandEncoder> e) {
             enc4(e, pc, &ca, sizeof ca, @[wb, rb, cb, cvb]);
@@ -1084,6 +1084,21 @@ int kt_ml5_crelu2(float* x, int n, float clamp) {
         }))
         return -1;
     memcpy(x, xb.contents, 4 * (size_t) n);
+    return 0;
+}
+
+int kt_ml5_resnorm(float* x, const float* u, int n, const float* w, float eps, float* y, int T) {
+    id<MTLComputePipelineState> p = pipe5("k_ml5_resnorm");
+    if (!p) return -1;
+    size_t row = sizeof(float) * (size_t) n, size = row*T;
+    id<MTLBuffer> xb = buf(x, size), ub = buf(u, size), wb = buf(w, row), yb = buf(NULL, size);
+    const Ml5ResArgs a = {n, n, u != NULL, eps};
+    if (run(^(id<MTLComputeCommandEncoder> e) {
+            enc4(e, p, &a, sizeof a, @[xb, ub, wb, yb]);
+            [e dispatchThreadgroups:TGS(T, 1) threadsPerThreadgroup:TGS(256, 1)];
+        })) return -1;
+    memcpy(x, xb.contents, size);
+    memcpy(y, yb.contents, size);
     return 0;
 }
 

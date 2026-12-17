@@ -27,7 +27,7 @@ HARNESS   := harness/platform.c harness/tokenizer.c harness/chat_template.c harn
 HARN_HDRS := $(wildcard harness/*.h)
 ENG_HDRS  := engine/engine_api.h engine/mova_ext.h engine/kernels_moe.metal nslm/model_st.h nslm/json.h nslm/mova_cfg.h nslm/mova_ckpt.h nslm/lfsr.h \
              engine/engine_mova.h engine/engine_qwen4.h engine/engine_api_fns.h engine/engine_unname.h engine/qwen4_eng.h \
-             engine/engine_ml5.h engine/ml5_eng.h nslm/ml5_cfg.h
+             engine/engine_ml5.h engine/ml5_eng.h engine/ml5_policy.h engine/qwen4_ext.h nslm/ml5_cfg.h
 
 METALLIBS := $(RES)/kernels_moe.metallib $(RES)/kernels_qwen4.metallib $(RES)/kernels_ml5.metallib $(RES)/search.metallib $(RES)/search4.metallib \
              $(RES)/searchp.metallib $(RES)/trellis.metallib
@@ -35,13 +35,14 @@ ENG_TOOLS := nslm-chat nslm-serve nslm-mova-smoke nslm-mova-gen nslm-mova-score 
              nslm-mova-mlacapture
 TOOLS     := $(addprefix $(BIN)/,$(ENG_TOOLS) nslm-mova-bench nslm-mova-kbench nslm-moe nslm-dense nslm-mova-pack nslm-qwen4-pack nslm-qwen4-emulate nslm-bits-probe nslm-cpu-seed-bench \
                              nslm-qwen4-gen)
-C_TESTS   := $(filter-out tests/test_engine.c tests/test_engine_formats.c tests/test_serve_splitter.c tests/test_search_gpu.c tests/test_search4_gpu.c tests/test_searchc_gpu.c tests/test_searchp_gpu.c tests/test_trellis_gpu.c tests/test_tq_mv_gpu.c \
+C_TESTS   := $(filter-out tests/test_ml5_staging_cuda.c tests/test_ml5_mtp.c \
+                            tests/test_engine.c tests/test_engine_formats.c tests/test_serve_splitter.c tests/test_search_gpu.c tests/test_search4_gpu.c tests/test_searchc_gpu.c tests/test_searchp_gpu.c tests/test_trellis_gpu.c tests/test_tq_mv_gpu.c \
                             tests/test_mova_kernels.c tests/test_qwen4_kernels.c tests/test_ml5_kernels.c tests/test_ml5_mxfp4_cuda.c tests/test_ml5_engine.c tests/test_ml5_greedy.c tests/test_ml5_tokenizer.c tests/test_ml5_template.c \
                             tests/test_qwen4_engine.c tests/test_qwen4_api.c tests/test_qwen4_mtp.c tests/test_qwen4_api_mtp.c tests/test_qwen4_pick.c tests/test_engine_dispatch.c tests/test_qwen4_metal.c,$(wildcard tests/test_*.c))
 TESTS     := $(patsubst tests/%.c,$(BIN)/%,$(C_TESTS)) $(BIN)/test_engine $(BIN)/test_serve_splitter $(BIN)/test_search_gpu \
              $(BIN)/test_search4_gpu $(BIN)/test_searchp_gpu $(BIN)/test_mova_kernels $(BIN)/test_qwen4_kernels $(BIN)/test_ml5_kernels $(BIN)/test_ml5_mxfp4_cuda $(BIN)/test_ml5_engine $(BIN)/test_qwen4_metal \
              $(BIN)/test_qwen4_mtp $(BIN)/test_qwen4_api_mtp $(BIN)/test_qwen4_pick $(BIN)/test_trellis_gpu \
-             $(BIN)/test_ml5_tokenizer $(BIN)/test_ml5_template $(BIN)/test_ml5_greedy
+             $(BIN)/test_ml5_tokenizer $(BIN)/test_ml5_template $(BIN)/test_ml5_greedy $(BIN)/test_ml5_mtp
 
 .PHONY: all build test test-mlx clean
 all: build
@@ -210,6 +211,9 @@ $(BIN)/test_ml5_greedy: tests/test_ml5_greedy.c $(ML5_O) $(LIB_O) $(NSLM_HDRS) e
 $(BIN)/test_qwen4_mtp: tests/test_qwen4_mtp.c $(Q4E_O) $(LIB_O) $(NSLM_HDRS) $(RES)/kernels_moe.metallib $(RES)/kernels_qwen4.metallib
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $< $(Q4E_O) $(LIB_O) $(LIBS) -lm -lpthread -o $@
+$(BIN)/test_ml5_mtp: tests/test_ml5_mtp.c $(ENG_O) $(HARN_O) $(LIB_O) $(ENG_HDRS) $(HARN_HDRS) $(NSLM_HDRS) $(RES)/kernels_ml5.metallib
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $< $(ENG_O) $(HARN_O) $(LIB_O) $(LIBS) $(HLIBS) -lm -lpthread -o $@
 # eng_generate with MTP drafts (Q4E_DRAFTS) through engine/engine.c: the same test as the CUDA build's
 $(BIN)/test_qwen4_api_mtp: tests/test_qwen4_api_mtp.c $(ENG_O) $(LIB_O) $(ENG_HDRS) $(NSLM_HDRS) $(RES)/kernels_moe.metallib $(RES)/kernels_qwen4.metallib
 	@mkdir -p $(@D)

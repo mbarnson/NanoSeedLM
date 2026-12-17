@@ -44,7 +44,7 @@ static int bench(void) {
     for (int i = 1; i < N; ++i) ids[n + i] = (int32_t) tokens->v[i - 1]->i;
     json_free(fixture);
 
-    M5EOpts opts = {4096, 0, NULL};
+    M5EOpts opts = {4096, 0, NULL, 0};
     M5Eng* e = m5e_open(dir, &opts, err, sizeof err);
     if (!e) { fprintf(stderr, "open: %s\n", err); free(ids); return 1; }
     const int V = m5e_cfg(e)->vocab;
@@ -86,7 +86,7 @@ int main(int argc, char** argv) {
     if (argc != 1) return 2;
     const char* dir = "tests/data/ml5_tiny";
     char err[256] = "";
-    M5EOpts opts = {32, 8, NULL};
+    M5EOpts opts = {32, 8, NULL, 0};
     threads("5");
     M5Eng* e = m5e_open(dir, &opts, err, sizeof err);
     if (e || !strstr(err, "ML5_STAGE_THREADS")) {

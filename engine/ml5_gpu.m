@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "ml5_eng.h"
+#include "ml5_ops.h"
 
 #include "format.h"
 #include "kernels_ml5.metal"   // argument structs and constants only
@@ -38,6 +39,13 @@ typedef struct {
     id<MTLBuffer> bias, lnorm, tab; // router biases, routed_expert_norm, expert table [E][4]
 } Blk;
 
+typedef struct {
+    int depth, pending;
+    int32_t batch[4];
+    MW proj;
+    id<MTLBuffer> ne, nh, norm, embed, pair, res, prev, hid;
+} Mtp;
+
 struct M5Eng {
     Ml5Cfg c;
     NsModel nm;
@@ -51,6 +59,7 @@ struct M5Eng {
     id<MTLComputeCommandEncoder> enc;
     int max_pos, rows, pos;
     Blk* blk;
+    Mtp mt;
     const NsTensor* emb;
     MW out;
     id<MTLBuffer> readout, fnorm;
@@ -122,6 +131,12 @@ static void thr(M5Eng* e, uint64_t x, uint64_t y, uint64_t tx) {
 // Block b's tensor `leaf`: at its mixer's sublayer, else at its FFN's (nslm/ml5_cfg.h)
 static const NsTensor* bt(M5Eng* e, int b, const char* leaf) {
     char name[192];
+    if (b == e->c.n_blocks) {
+        snprintf(name, sizeof name, "mtp_layers.0.%s", leaf);
+        const NsTensor* t = ns_find(&e->nm, name);
+        if (!t) fail(e, "%s missing", name);
+        return t;
+    }
     for (int k = 0; k < 2; ++k) {
         const int sub = k ? e->c.sub_ffn[b] : e->c.sub_mix[b];
         if (sub < 0) continue;
@@ -200,11 +215,15 @@ static void load_block(M5Eng* e, int b) {
     const Ml5Cfg* c = &e->c;
     Blk* L = &e->blk[b];
     const int d = c->d, R = c->streams;
-    L->ar = bvec(e, b, "attention_connection.reader.read_logit", R);
-    L->aw = bvec(e, b, "attention_connection.writer.write_logit", R);
-    L->at = bvec(e, b, "attention_connection.writer.discount.retention_logit", R);
+    const int draft = b == c->n_blocks;
+    const char ffn_kind = draft ? 'E' : c->ffn[b];
+    if (!draft) {
+        L->ar = bvec(e, b, "attention_connection.reader.read_logit", R);
+        L->aw = bvec(e, b, "attention_connection.writer.write_logit", R);
+        L->at = bvec(e, b, "attention_connection.writer.discount.retention_logit", R);
+    }
     L->an = bvec(e, b, "attention_norm.weight", d);
-    if (c->mixer[b] == 'M') {
+    if (!draft && c->mixer[b] == 'M') {
         const int H = c->g_heads, dk = c->g_dk, dv = c->g_dv, hh = c->g_hh, K = c->g_conv;
         const int nq = H * dk, nk = H * hh * dk, nv = H * hh * dv, C = ml5_cfg_gdp_conv(c);
         L->wq = bmw(e, b, "attention.wq.weight", nq, d);
@@ -226,8 +245,8 @@ static void load_block(M5Eng* e, int b) {
         L->A_log = bvec(e, b, "attention.decay.A_log", H);
         L->dt_bias = bvec(e, b, "attention.decay.dt_bias", H);
         L->onorm = bvec(e, b, "attention.o_norm.weight", H * dv);
-        L->conv = F((size_t) (K - 1) * C);
-        L->S = F((size_t) H * dk * dv);
+        L->conv = F((1 + e->mt.depth) * ml5_gdp_conv_len(c));
+        L->S = F((1 + e->mt.depth) * ml5_gdp_state_len(c));
     } else {
         const int nq = c->n_head * c->head_dim, nkv = c->n_kv * c->head_dim;
         L->q = bmw(e, b, "attention.wq.weight", nq, d);
@@ -248,24 +267,27 @@ static void load_block(M5Eng* e, int b) {
             L->IK = F((size_t) e->max_pos * D);
         }
     }
-    if (c->ffn[b]) {
-        L->fr = bvec(e, b, "ffn_connection.reader.read_logit", R);
-        L->fw = bvec(e, b, "ffn_connection.writer.write_logit", R);
-        L->ft = bvec(e, b, "ffn_connection.writer.discount.retention_logit", R);
+    if (ffn_kind) {
+        if (!draft) {
+            L->fr = bvec(e, b, "ffn_connection.reader.read_logit", R);
+            L->fw = bvec(e, b, "ffn_connection.writer.write_logit", R);
+            L->ft = bvec(e, b, "ffn_connection.writer.discount.retention_logit", R);
+        }
         L->fn = bvec(e, b, "ffn_norm.weight", d);
     }
-    if (c->ffn[b] == '-') {
+    if (ffn_kind == '-') {
         L->w1 = bmw(e, b, "ffn.ffn.w1.weight", c->ff_dense, d);
         L->w2 = bmw(e, b, "ffn.ffn.w2.weight", d, c->ff_dense);
-    } else if (c->ffn[b] == 'E') {
+    } else if (ffn_kind == 'E') {
         char name[96];
-        L->sr = bvec(e, b, "shortcut_moe_reader.read_logit", R);
+        if (!draft) L->sr = bvec(e, b, "shortcut_moe_reader.read_logit", R);
         L->sn = bvec(e, b, "shortcut_moe_pre_norm.weight", d);
         L->gate = bmw(e, b, "gate.weight", c->n_exp, d);
         L->down = bmw(e, b, "routed_expert_down_proj.weight", c->latent, d);
         L->up = bmw(e, b, "routed_expert_up_proj.weight", d, c->latent);
         L->lnorm = bvec(e, b, "routed_expert_norm.weight", c->latent);
-        snprintf(name, sizeof name, "layers.%d.router_biases", c->sub_mix[b]);
+        if (draft) snprintf(name, sizeof name, "mtp_layers.0.router_biases");
+        else snprintf(name, sizeof name, "layers.%d.router_biases", c->sub_mix[b]);
         L->bias = f32_entry(e, name, c->n_exp);
         L->w1 = bmw(e, b, "shared_experts.w1.weight", c->ff_shared, d);
         L->w2 = bmw(e, b, "shared_experts.w2.weight", d, c->ff_shared);
@@ -287,10 +309,19 @@ static int check_shapes(M5Eng* e) {   // what the kernels take (as tests/kernel_
 
 M5Eng* m5e_open(const char* model_dir, const M5EOpts* o, char* err, int errlen) {
     M5Eng* e = (M5Eng*) calloc(1, sizeof *e);
+    if (!e) { snprintf(err, errlen, "out of host memory"); return NULL; }
     if (ml5_cfg_load(&e->c, model_dir, err, errlen) || ns_open(&e->nm, model_dir, err, errlen)) { free(e); return NULL; }
     const Ml5Cfg* c = &e->c;
     e->max_pos = o && o->max_pos > 0 ? o->max_pos : 4096;
     e->rows = o && o->rows > 0 ? o->rows : M5E_ROWS;
+    int depth = o ? o->mtp : 0;
+    if (depth == -1) depth = c->mtp_depth;
+    if (depth < 0 || depth > c->mtp_depth || depth >= e->rows) {
+        snprintf(err, errlen, "ML5 MTP needs Nano draft weights and at least depth + 1 rows");
+        m5e_close(e);
+        return NULL;
+    }
+    e->mt.depth = depth;
     e->dev = MTLCreateSystemDefaultDevice();
     if (!e->dev) { snprintf(err, (size_t) errlen, "no Metal device"); m5e_close(e); return NULL; }
     e->queue = [e->dev newCommandQueue];
@@ -308,8 +339,10 @@ M5Eng* m5e_open(const char* model_dir, const M5EOpts* o, char* err, int errlen) 
     if (!e->out.b) fail(e, "output.weight: missing");
     e->readout = vec_of(e, ns_find(&e->nm, "wide_residual_readout.read_logit"), c->streams);
     e->fnorm = vec_of(e, ns_find(&e->nm, "norm.weight"), c->d);
-    e->blk = (Blk*) calloc((size_t) c->n_blocks, sizeof(Blk));
-    for (int b = 0; b < c->n_blocks && !e->err[0]; ++b) load_block(e, b);
+    int blocks = c->n_blocks + (depth != 0);
+    e->blk = (Blk*) calloc((size_t) blocks, sizeof(Blk));
+    if (!e->blk) fail(e, "out of host memory");
+    for (int b = 0; b < blocks && !e->err[0]; ++b) load_block(e, b);
     const int Rw = e->rows, d = c->d, Fm = c->ff_dense > c->ff_shared ? c->ff_dense : c->ff_shared;
     const int ld = ml5_cfg_gdp_conv(c) + c->g_heads * c->g_dv + c->g_heads + c->g_heads * c->g_hh, P = Rw * c->top_k;
     e->S = F((size_t) Rw * c->streams * d);
@@ -324,21 +357,39 @@ M5Eng* m5e_open(const char* model_dir, const M5EOpts* o, char* err, int errlen) 
         e->QN = F((size_t) Rw * d); e->IQ = F((size_t) Rw * c->ix_heads * c->ix_dim); e->IW = F((size_t) Rw * c->ix_heads);
         e->IKr = F((size_t) Rw * c->ix_dim); e->SC = F((size_t) Rw * e->max_pos); e->sel = dbuf(e, NULL, 4 * (size_t) Rw * c->ix_topk);
     }
+    if (depth && !e->err[0]) {
+        Mtp* m = &e->mt;
+        m->ne = vec_of(e, ns_find(&e->nm, "mtp_norm_e.weight"), d);
+        m->nh = vec_of(e, ns_find(&e->nm, "mtp_norm_h.weight"), d);
+        m->norm = vec_of(e, ns_find(&e->nm, "mtp_norm.weight"), d);
+        m->proj = mw_of(e, ns_find(&e->nm, "mtp_linear.weight"), d, 2*d);
+        if (!m->ne || !m->nh || !m->norm || !m->proj.b) fail(e, "missing ML5 MTP projection or norm");
+        m->embed = F((size_t) Rw*d);
+        m->pair = F(2 * (size_t) Rw*d);
+        m->res = F((size_t) Rw*d);
+        m->prev = F(d);
+        m->hid = F((size_t) Rw*d);
+    }
     if (e->err[0]) { snprintf(err, (size_t) errlen, "%s", e->err); m5e_close(e); return NULL; }
     return e;
 }
 void m5e_close(M5Eng* e) {
     if (!e) return;
-    e->buffers = nil;
-    e->pipes = nil;
+    // These ARC fields live in calloc storage. Release them before unmapping the shared shards.
+    if (e->blk)
+        for (int b = 0; b < e->c.n_blocks + (e->mt.depth != 0); ++b) e->blk[b] = (Blk){0};
     free(e->blk);
-    ns_close(&e->nm);
+    NsModel nm = e->nm;
+    *e = (M5Eng){0};
+    ns_close(&nm);
     free(e);
 }
 const Ml5Cfg* m5e_cfg(const M5Eng* e) { return &e->c; }
 int m5e_pos(const M5Eng* e) { return e->pos; }
 const char* m5e_error(const M5Eng* e) { return e->err; }
 void m5e_reset(M5Eng* e) {
+    e->err[0] = 0;
+    e->mt.pending = 0;
     for (int b = 0; b < e->c.n_blocks; ++b)
         if (e->c.mixer[b] == 'M') { memset(e->blk[b].conv.contents, 0, e->blk[b].conv.length); memset(e->blk[b].S.contents, 0, e->blk[b].S.length); }
     e->pos = 0;
@@ -391,12 +442,12 @@ static void gdp(M5Eng* e, Blk* L, int T) {
     mv(e, &L->wz, e->xm, 0, d, e->G, 4 * (uint64_t) C, ld, T);
     mv(e, &L->wa, e->xm, 0, d, e->G, 4 * (uint64_t) (C + H * dv), ld, T);
     mv(e, &L->wb, e->xm, 0, d, e->G, 4 * (uint64_t) (C + H * dv + H), ld, T);
-    const Ml5ConvArgs ca = {C, c->g_conv, T, ld, {0, 0, 0, 0}};
+    const Ml5ConvArgs ca = {C, c->g_conv, T, ld, e->mt.pending != 0, {0, 0, 0}};
     K_(e, "k_ml5_gdp_conv");
     A_(e, &ca, sizeof ca);
     B(e, 1, L->conv_w, 0); B(e, 2, e->G, 0); B(e, 3, L->conv, 0); B(e, 4, e->cv, 0);
     thr(e, (uint64_t) C, 1, 256);
-    const Ml5GdpArgs ga = {H, c->g_dk, dv, hh, T, ld, C + H * dv, C + H * dv + H};
+    const Ml5GdpArgs ga = {H, c->g_dk, dv, hh, T, ld, C + H * dv, C + H * dv + H, e->mt.pending != 0};
     K_(e, c->g_dk == 16 ? "k_ml5_gdp_step_16" : "k_ml5_gdp_step_128");
     A_(e, &ga, sizeof ga);
     B(e, 1, e->cv, 0); B(e, 2, e->G, 0); B(e, 3, L->A_log, 0); B(e, 4, L->dt_bias, 0); B(e, 5, L->S, 0); B(e, 6, e->y, 0);
@@ -428,8 +479,6 @@ static int ascending(const void* a, const void* b) { return (*(const int32_t*) a
 static int indexer(M5Eng* e, Blk* L, int T, int pos0) {
     const Ml5Cfg* c = &e->c;
     const int Hh = c->ix_heads, D = c->ix_dim, k = c->ix_topk;
-    mv0(e, &L->iwk, e->xm, e->IKr, T);
-    layernorm(e, e->IKr, D, L->ikn_w, L->ikn_b, L->IK, 4 * (uint64_t) pos0 * D, T);
     int32_t* nsel = (int32_t*) e->nsel.contents;
     if (pos0 + T <= k) { memset(nsel, 0, 4 * (size_t) T); return 0; }
     layernorm(e, e->xm, c->d, L->iqn_w, L->iqn_b, e->QN, 0, T);
@@ -444,6 +493,7 @@ static int indexer(M5Eng* e, Blk* L, int T, int pos0) {
     const float* sc = (const float*) e->SC.contents;
     int32_t* sel = (int32_t*) e->sel.contents;
     Sc* tmp = (Sc*) malloc(sizeof(Sc) * (size_t) (pos0 + T));
+    if (!tmp) return fail(e, "out of host memory for the indexer");
     for (int t = 0; t < T; ++t) {
         const int n = pos0 + t + 1;
         if (n <= k) { nsel[t] = 0; continue; }
@@ -458,10 +508,9 @@ static int indexer(M5Eng* e, Blk* L, int T, int pos0) {
     return 1;
 }
 
-static int mqa(M5Eng* e, Blk* L, int T, int pos0) {
+static void cache_keys(M5Eng* e, Blk* L, int T, int pos0) {
     const Ml5Cfg* c = &e->c;
-    const int nq = c->n_head * c->head_dim, nkv = c->n_kv * c->head_dim;
-    mv0(e, &L->q, e->xm, e->Q, T);
+    const int nkv = c->n_kv * c->head_dim;
     mv0(e, &L->k, e->xm, e->KK, T);
     mv0(e, &L->v, e->xm, e->VV, T);
     const Ml5StoreArgs sa = {nkv, nkv, pos0, 0};
@@ -471,12 +520,23 @@ static int mqa(M5Eng* e, Blk* L, int T, int pos0) {
         B(e, 1, i ? L->V : L->K, 0); B(e, 2, i ? e->VV : e->KK, 0);
         thr(e, (uint64_t) nkv, (uint64_t) T, 256);
     }
-    const int sparse = c->ix_topk && indexer(e, L, T, pos0);
+    if (c->ix_topk) {
+        mv0(e, &L->iwk, e->xm, e->IKr, T);
+        layernorm(e, e->IKr, c->ix_dim, L->ikn_w, L->ikn_b, L->IK, 4 * (uint64_t) pos0 * c->ix_dim, T);
+    }
+}
+
+static int mqa(M5Eng* e, Blk* L, int T, int pos0) {
+    const Ml5Cfg* c = &e->c;
+    const int nq = c->n_head * c->head_dim;
+    mv0(e, &L->q, e->xm, e->Q, T);
+    cache_keys(e, L, T, pos0);
+    const int sparse = c->ix_topk ? indexer(e, L, T, pos0) : 0;
     if (sparse < 0) return -1;
     const Ml5AttArgs aa = {c->n_head, c->n_kv, c->head_dim, pos0, c->ix_topk ? c->ix_topk : 1, nq, 1.0f / sqrtf((float) c->head_dim), 0};
     K_(e, "k_ml5_attend");
     A_(e, &aa, sizeof aa);
-    B(e, 1, e->Q, 0); B(e, 2, L->K, 0); B(e, 3, L->V, 0); B(e, 4, sparse ? e->sel : e->dummy, 0); B(e, 5, sparse ? e->nsel : e->nsel, 0);
+    B(e, 1, e->Q, 0); B(e, 2, L->K, 0); B(e, 3, L->V, 0); B(e, 4, sparse ? e->sel : e->dummy, 0); B(e, 5, e->nsel, 0);
     B(e, 6, e->O, 0);
     tgs(e, (uint64_t) T, (uint64_t) c->n_head, 32 * ML5_ATT_SG);
     mv0(e, &L->o, e->O, e->u, T);
@@ -528,14 +588,79 @@ static void moe(M5Eng* e, Blk* L, int T) {
     thr(e, (uint64_t) T * c->d, 1, 256);
 }
 
+static void resnorm(M5Eng* e, id<MTLBuffer> x, id<MTLBuffer> u, id<MTLBuffer> w, id<MTLBuffer> y,
+                    int offset, int stride, int T) {
+    const Ml5ResArgs a = {e->c.d, stride, u != nil, e->c.eps};
+    K_(e, "k_ml5_resnorm");
+    A_(e, &a, sizeof a);
+    B(e, 1, x, 0); B(e, 2, u ? u : e->dummy, 0); B(e, 3, w, 0); B(e, 4, y, sizeof(float) * (size_t) offset);
+    tgs(e, (uint64_t) T, 1, 256);
+}
+
+static void embedding(M5Eng* e, int32_t id, float* out) {
+    const uint16_t* r = (const uint16_t*) e->emb->s[0].p + (size_t) id * e->c.d;
+    for (int j = 0; j < e->c.d; ++j) {
+        const uint32_t u = (uint32_t) r[j] << 16;
+        memcpy(out+j, &u, sizeof u);
+    }
+}
+
+// The projection reads [next embedding, preceding normalized hidden state].
+static void mt_input(M5Eng* e, const int32_t* ids, id<MTLBuffer> hidden, int T) {
+    Mtp* m = &e->mt;
+    const int d = e->c.d;
+    for (int i = 0; i < T; ++i) embedding(e, ids[i], (float*) m->embed.contents + i*d);
+    resnorm(e, m->embed, nil, m->ne, m->pair, 0, 2*d, T);
+    resnorm(e, hidden, nil, m->nh, m->pair, d, 2*d, T);
+    mv0(e, &m->proj, m->pair, m->res, T);
+    resnorm(e, m->res, nil, e->blk[e->c.n_blocks].an, e->xm, 0, d, T);
+}
+
+// All buffers are shared. The preceding command has completed before we read the target rows.
+static int mt_update(M5Eng* e, const int32_t* ids, int T, int pos) {
+    Mtp* m = &e->mt;
+    const int d = e->c.d, boundary = pos > 0 && !m->pending;
+    const size_t row = sizeof(float) * (size_t) d;
+    if (boundary) memcpy(m->hid.contents, m->prev.contents, row);
+    if (T > 1) memcpy((float*) m->hid.contents + boundary*d, e->xm.contents, (T-1)*row);
+    memcpy(m->prev.contents, (float*) e->xm.contents + (T-1)*d, row);
+    int n = T - 1 + boundary;
+    if (!n) return 0;
+    cmd_begin(e);
+    mt_input(e, ids + (1-boundary), m->hid, n);
+    cache_keys(e, &e->blk[e->c.n_blocks], n, pos - boundary);
+    return cmd_wait(e);
+}
+
+static int mt_predict(M5Eng* e, int depth) {
+    Mtp* m = &e->mt;
+    const int d = e->c.d;
+    Blk* L = &e->blk[e->c.n_blocks];
+    for (int i = 0; i < depth; ++i) {
+        cmd_begin(e);
+        mt_input(e, m->batch+i, i ? m->hid : m->prev, 1);
+        resnorm(e, m->res, nil, L->sn, e->xs, 0, d, 1);
+        if (mqa(e, L, 1, e->pos - 1 + i)) return -1;
+        resnorm(e, m->res, e->u, L->fn, e->xf, 0, d, 1);
+        moe(e, L, 1);
+        resnorm(e, m->res, e->u, m->norm, m->hid, 0, d, 1);
+        mv0(e, &e->out, m->hid, e->LG, 1);
+        if (cmd_wait(e)) return -1;
+        const float* l = (const float*) e->LG.contents;
+        int best = 0;
+        for (int v = 1; v < e->c.vocab; ++v) if (l[v] > l[best]) best = v;
+        m->batch[i+1] = best;
+    }
+    return 0;
+}
+
 static int forward_rows(M5Eng* e, const int32_t* ids, int T, float* logits) {
     const Ml5Cfg* c = &e->c;
     const int d = c->d, SD = c->streams * d;
     float* S = (float*) e->S.contents;
     for (int t = 0; t < T; ++t) {   // each stream starts as the embedding
         if (ids[t] < 0 || ids[t] >= c->vocab) return fail(e, "token %d out of range", ids[t]);
-        const uint16_t* r = (const uint16_t*) e->emb->s[0].p + (size_t) ids[t] * d;
-        for (int j = 0; j < d; ++j) { const uint32_t u = (uint32_t) r[j] << 16; memcpy(&S[(size_t) t * SD + j], &u, 4); }
+        embedding(e, ids[t], S + (size_t) t * SD);
         for (int s = 1; s < c->streams; ++s) memcpy(&S[(size_t) t * SD + (size_t) s * d], &S[(size_t) t * SD], sizeof(float) * (size_t) d);
     }
     cmd_begin(e);
@@ -551,20 +676,62 @@ static int forward_rows(M5Eng* e, const int32_t* ids, int T, float* logits) {
         else dense(e, L, e->xf, e->u, T);
         wio(e, T, L->fw, L->ft, nil, nil, nil, nil, nil, nil);
     }
-    if (logits) {
+    if (logits || e->mt.depth)
         wio(e, T, nil, nil, e->readout, e->fnorm, e->xm, nil, nil, nil);
-        mv0(e, &e->out, e->xm, e->LG, T);
-    }
+    if (logits) mv0(e, &e->out, e->xm, e->LG, T);
     if (cmd_wait(e)) return -1;
     if (logits) memcpy(logits, e->LG.contents, sizeof(float) * (size_t) T * c->vocab);
+    if (e->mt.depth && !e->mt.pending && mt_update(e, ids, T, e->pos)) return -1;
     e->pos += T;
+    return 0;
+}
+
+int m5e_drafts(const M5Eng* e) { return e->mt.depth; }
+
+int m5e_verify(M5Eng* e, int32_t pending, int depth, int32_t* batch, float* logits) {
+    Mtp* m = &e->mt;
+    if (e->err[0]) return -1;
+    if (!batch || !logits || !e->pos || m->pending || depth < 1 || depth > m->depth ||
+        depth >= e->max_pos - e->pos || pending < 0 || pending >= e->c.vocab)
+        return fail(e, "invalid ML5 draft request");
+    m->batch[0] = pending;
+    @autoreleasepool {
+        if (mt_predict(e, depth)) return -1;
+        m->pending = depth + 1;
+        memcpy(batch, m->batch, m->pending * sizeof(*batch));
+        return forward_rows(e, m->batch, m->pending, logits);
+    }
+}
+
+int m5e_commit(M5Eng* e, int keep) {
+    Mtp* m = &e->mt;
+    if (e->err[0]) return -1;
+    if (keep < 1 || keep > m->pending) return fail(e, "invalid ML5 commit");
+    if (keep < m->pending) {
+        // The GDP kernels store prefix i in slot i. Both attention caches overwrite the rejected suffix.
+        const size_t ns = ml5_gdp_state_len(&e->c), nc = ml5_gdp_conv_len(&e->c);
+        for (int b = 0; b < e->c.n_blocks; ++b) {
+            Blk* L = &e->blk[b];
+            if (!L->S) continue;
+            memcpy(L->S.contents, (float*) L->S.contents + keep*ns, sizeof(float) * ns);
+            memcpy(L->conv.contents, (float*) L->conv.contents + keep*nc, sizeof(float) * nc);
+        }
+    }
+    int pos = e->pos - m->pending;
+    @autoreleasepool {
+        if (mt_update(e, m->batch, keep, pos)) return -1;
+    }
+    m->pending = 0;
+    e->pos = pos + keep;
     return 0;
 }
 
 int m5e_forward(M5Eng* e, const int32_t* ids, int n, float* logits) {
     const Ml5Cfg* c = &e->c;
-    if (n < 0 || e->pos + n > e->max_pos) return fail(e, "context of %d positions: %d more do not fit", e->max_pos, n);
-    for (int t = 0; t < n; t += e->rows) {
+    if (e->err[0]) return -1;
+    if (e->mt.pending) return fail(e, "uncommitted ML5 verification");
+    if (n < 0 || n > e->max_pos - e->pos || (n && !ids)) return fail(e, "invalid input or context exceeded");
+    for (int t = 0; t < n; t += e->rows) @autoreleasepool {
         const int T = n - t < e->rows ? n - t : e->rows;
         if (forward_rows(e, ids + t, T, logits ? logits + (size_t) t * c->vocab : NULL)) return -1;
     }

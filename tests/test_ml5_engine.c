@@ -66,7 +66,7 @@ static void compare(const char* what, const float* got, const float* want, int n
 
 static void tiny(void) {
     char err[256] = "";
-    M5EOpts o = {64, 4, "out/res"};
+    M5EOpts o = {64, 4, "out/res", 0};
     M5Eng* e = m5e_open("tests/data/ml5_tiny", &o, err, sizeof err);
     if (!e) { CHECK(0, "open: %s", err); return; }
     StFile g;
@@ -100,7 +100,7 @@ static void tiny(void) {
 
 static void real(const char* dir, const char* golden) {
     char err[256] = "";
-    M5EOpts o = {4096, 0, "out/res"};
+    M5EOpts o = {4096, 0, "out/res", 0};
     M5Eng* e = m5e_open(dir, &o, err, sizeof err);
     if (!e) { CHECK(0, "open %s: %s", dir, err); return; }
     StFile g;

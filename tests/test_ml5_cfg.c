@@ -46,6 +46,7 @@ int main(void) {
     Ml5Cfg c;
     char err[256] = "", k[2 * ML5_MAX_BLOCKS + 1];
     CHECK(ml5_cfg_load(&c, "tests/data/ml5_tiny", err, sizeof err) == 0, "tiny: %s", err);
+    CHECK(c.mtp_depth == 3, "tiny MTP");
     CHECK(c.d == 64 && c.vocab == 256 && c.n_sub == 11 && c.n_blocks == 6, "tiny geometry %d %d %d %d", c.d, c.vocab, c.n_sub, c.n_blocks);
     kinds(&c, k);
     CHECK(!strcmp(k, "M-M.*EME*EM-"), "tiny blocks %s", k);
@@ -73,12 +74,19 @@ int main(void) {
         refuses(base, "\"num_shared_experts\": 1", "\"num_shared_experts\": 2", "num_shared_experts");
         refuses(base, "\"num_residuals\": 3", "\"num_residuals\": 9", "num_residuals");
         refuses(base, "\"tied_embeddings\": false", "\"tied_embeddings\": true", "tied_embeddings");
+        char* strategy = strstr(base, "megatron");
+        CHECK(strategy, "tiny draft strategy");
+        if (strategy) {
+            *strategy = '?';
+            CHECK(!ml5_cfg_parse(&c, base, err, sizeof err) && !c.mtp_depth, "unsupported head should leave the target usable");
+        }
         free(base);
     }
 
     const char* dir = getenv("ML5_DIR");
     if (dir && *dir) {
         CHECK(ml5_cfg_load(&c, dir, err, sizeof err) == 0, "%s: %s", dir, err);
+        CHECK(c.mtp_depth == 3, "real MTP");
         kinds(&c, k);
         int n[4] = {0};
         for (int b = 0; b < c.n_blocks; ++b)

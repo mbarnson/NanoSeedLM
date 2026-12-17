@@ -15,6 +15,7 @@ typedef struct {
     int max_pos;              // context positions (0: 4096)
     int rows;                 // rows of one forward (0: M5E_ROWS)
     const char* resource_dir; // Metal: the folder of kernels_ml5.metallib (NULL: out/res). NSLM_RES, when set, overrides it
+    int mtp;                  // 0 for target only, -1 for backend default, 1..3 to require a draft head
 } M5EOpts;
 
 M5Eng* m5e_open(const char* model_dir, const M5EOpts* o, char* err, int errlen);
@@ -26,3 +27,9 @@ int m5e_forward(M5Eng* e, const int32_t* ids, int n, float* logits);
 void m5e_reset(M5Eng* e);   // an empty context
 int m5e_pos(const M5Eng* e);
 const char* m5e_error(const M5Eng* e);
+
+// A verification consumes a pending token and up to three guesses. Commit the first
+// 1..depth+1 input rows before another forward. Reset also discards any pending verification.
+int m5e_drafts(const M5Eng* e);
+int m5e_verify(M5Eng* e, int32_t pending, int depth, int32_t* batch, float* logits);
+int m5e_commit(M5Eng* e, int keep);

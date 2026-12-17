@@ -104,6 +104,15 @@ int ml5_cfg_parse(Ml5Cfg* c, const char* json, char* err, int errlen) {
             sh = comma ? comma + 1 : NULL;
         }
     }
+    // The target can still decode a checkpoint with no supported draft head.
+    const Json* mt = json_get(j, "mtp");
+    const Json* ix = json_get(mt, "dsa");
+    if (num(mt, "n_layers", 0) == 1 && num(mt, "depth", 0) == 3 && is(mt, "norm_strategy", "megatron") &&
+        is(mt, "target_activation_layers", "-1") && is(mt, "nope", "nope") && json_truthy(json_get(mt, "is_moe")) &&
+        json_truthy(json_get(mt, "shortcut_moe")) && absent(mt, "ragged_attention") && absent(mt, "dspark") &&
+        c->ix_topk && num(ix, "topk", 0) == c->ix_topk && num(ix, "n_heads", 0) == c->ix_heads &&
+        num(ix, "head_dim", 0) == c->ix_dim && (float) flt(ix, "norm_eps", 1e-6) == c->ix_eps &&
+        !num(ix, "rope_head_dim", 0) && absent(ix, "ssmax_scaling") && absent(ix, "sharing")) c->mtp_depth = 3;
     rc = 0;
 done:
 #undef NEED

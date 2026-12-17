@@ -12,7 +12,7 @@ extern "C" {
 #endif
 
 enum {
-    ENG_MODE_DEFAULT = 0,   // AR
+    ENG_MODE_DEFAULT = 0,   // engine default
     ENG_MODE_AR = 1,        // plain autoregressive greedy decode
     ENG_MODE_PL = 2,        // prompt-lookup speculative decode (lossless)
 };
@@ -32,6 +32,7 @@ typedef struct {
                                // shorter prefills (chat turns over a long cached context) in latent space (no expanding
                                // every cached position).  A prompt whose cache is restored in blocks of B and its tail
                                // recomputed gets the cache computed whole, bit for bit.
+    const char* ml5_mtp;       // NULL: ML5_MTP or backend default. "off", "auto"/"on", or "1" to "3"
 } EngOpts;
 enum { ENG_KV_BF16 = 0, ENG_KV_Q8 = 1, ENG_KV_FP8 = 2, ENG_KV_FP4 = 3 };
 // A --kv option's value (bf16, q8, fp8, fp4) as ENG_KV_*; -1 for anything else
@@ -62,6 +63,21 @@ typedef struct {
 } EngMem;
 
 typedef struct Eng Eng;
+
+// The distribution q that a draft came from: ids and probabilities (the head's top ENG_DRAFT_Q, at most)
+#define ENG_DRAFT_Q 20
+typedef struct { int n; int32_t id[ENG_DRAFT_Q]; float p[ENG_DRAFT_Q]; } EngDraftQ;
+// The next token from a logits row: draft < 0, a free pick; else the draft, or another token in its place (a rejection).
+// q: the draft's distribution (NULL: one point at the draft).  Greedy: the arg max.  Speculative sampling:
+// harness/sample.h.  Each token then has the pick's own distribution.  -1: stop (not committed).
+typedef int32_t (*EngPick)(void* ctx, const float* logits, int vocab, int32_t draft, const EngDraftQ* q);
+#define ENG_MAX_DRAFTS 3
+
+// Maximum draft chain available to a chat or server call. Actual adaptive depth can be zero.
+int eng_draft_limit(Eng* e);
+// Streaming variant of eng_generate_pick. ML5 returns after one target forward, even on
+// rejection. A short result need not mean EOS. The sampler signals a stop to its caller.
+int eng_generate_chunk(Eng* e, int seq, int n_new, EngPick pick, void* ctx, int32_t* out, EngStats* st);
 
 #include "engine_api_fns.h"
 

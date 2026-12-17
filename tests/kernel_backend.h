@@ -187,6 +187,8 @@ int kt_ml5_wide(const Ml5Cfg* c, float* S, const float* u, const float* write_lo
 int kt_ml5_route(const Ml5Cfg* c, const float* logits, const float* bias, int32_t* ids, float* wt, int T);
 // ml5_crelu2 of n values in place
 int kt_ml5_crelu2(float* x, int n, float clamp);
+// Residual addition (optional, in place) followed by a row RMSNorm into y.
+int kt_ml5_resnorm(float* x, const float* u, int n, const float* w, float eps, float* y, int T);
 // ml5_layernorm of T rows of n values (the indexer's two LayerNorms)
 int kt_ml5_layernorm(const float* x, int n, const float* w, const float* b, float eps, float* y, int T);
 // ml5_ix_select for the rows at positions pos0 + t (iq[t][ix_heads][ix_dim], w[t][ix_heads]) over keys IK[npos][ix_dim]

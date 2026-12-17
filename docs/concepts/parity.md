@@ -68,6 +68,7 @@ same results as the engine.
 | Paged KV cache | Yes (macOS 26.4 or later) | No | No |
 | OpenAI-compatible server | `nslm-serve` | `nslm-serve` | oMLX |
 | ML5 MXFP4 expert staging | Reads mapped weights directly | `ML5_STAGE_THREADS` from 1 to 4 | Outside this engine |
+| ML5 MTP in chat and serve | Adaptive or fixed depth, `--no-mtp` to disable | Same controls and target sampler | Outside this engine |
 | Seed search | Yes | Yes | No |
 | Seed search of other block sizes (C = 12 and 16, `searchc.cu`) | No | Yes | No |
 | Trellis encoder (`nslm_tq_gpu_encode`, `test_trellis_gpu`: the C encoder's words) | Yes (`trellis.metal`) | Yes (`trellis.cu`) | No |

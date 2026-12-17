@@ -41,7 +41,22 @@
     "use_load_balancing_bias": true,
     "router_bias_space": "score"
   },
-  "mtp": null,
+  "mtp": {
+    "n_layers": 1,
+    "depth": 3,
+    "target_activation_layers": "-1",
+    "norm_strategy": "megatron",
+    "is_moe": true,
+    "nope": "nope",
+    "shortcut_moe": true,
+    "dsa": {
+      "topk": 6,
+      "n_heads": 2,
+      "head_dim": 16,
+      "rope_head_dim": 0,
+      "norm_eps": 1e-06
+    }
+  },
   "hybrid_layer_pattern": "M-M*EME*EM-",
   "layer_naming_convention": "megatron",
   "ffn_type": "squared_relu",

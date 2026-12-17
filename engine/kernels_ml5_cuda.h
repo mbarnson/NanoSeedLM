@@ -8,8 +8,9 @@ extern "C" {
 #endif
 
 // GDP for the tiny and Nano geometries: dk and dv <= 128, state and one head's channels fit in shared memory.
+// With save, conv and state have T slots. Slot 0 receives the final state, slot i the state after i rows.
 void kc_ml5_gdp(cudaStream_t s, const Ml5Cfg* c, const Ml5GdpW* w, const float* raw, const float* z, const float* a,
-                const float* b, int ld, float* conv, float* state, float* y, int T);
+                const float* b, int ld, float* conv, float* state, float* y, int T, int save);
 void kc_ml5_wide(cudaStream_t s, const Ml5Cfg* c, float* S, const float* u, const float* wl, const float* tl,
                  const float* r0, const float* w0, float* x0, const float* r1, const float* w1, float* x1, int T);
 void kc_ml5_route(cudaStream_t s, const Ml5Cfg* c, const float* logits, const float* bias, int32_t* ids, float* wt, int T);
@@ -27,6 +28,8 @@ void kc_ml5_mxfp4(cudaStream_t s, const WSlice* slices, int K, int R, const floa
 // BF16 weights [R][K] times float rows [T][K], output in the first R columns of a float row of stride ld.
 void kc_ml5_linear(cudaStream_t s, const uint16_t* W, int K, int R, const float* x, float* y, int ld, int T, int add);
 void kc_ml5_combine(cudaStream_t s, const Ml5Cfg* c, const float* rows, const float* wt, const float* norm, float* y, int T);
+// Single-stream MTP residual. Optionally add u to x in place, then RMS-normalize x into y.
+void kc_ml5_resnorm(cudaStream_t s, float* x, const float* u, const float* w, float* y, int d, int T, float eps);
 
 #ifdef __cplusplus
 }

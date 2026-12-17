@@ -27,6 +27,7 @@ typedef struct {
     char ffn[ML5_MAX_BLOCKS];               // 0, '-' or 'E'
     int16_t sub_mix[ML5_MAX_BLOCKS];        // the mixer's sublayer
     int16_t sub_ffn[ML5_MAX_BLOCKS];        // the FFN's sublayer, or -1
+    int mtp_depth;                          // 0 unless the optional Nano draft head matches this geometry
 } Ml5Cfg;
 
 int ml5_cfg_parse(Ml5Cfg* c, const char* json, char* err, int errlen);   // params.json text

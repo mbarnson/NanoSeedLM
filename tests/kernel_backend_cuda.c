@@ -704,7 +704,7 @@ int kt_ml5_gdp(const Ml5Cfg* c, const Ml5GdpW* w, const float* raw, const float*
     float *dc = dev(conv, nc), *ds = dev(S, ns), *dy = dev(NULL, ny);
     size_t gap = (size_t) (T - 1) * ld;
     kc_ml5_gdp(0, c, &dw, dev(raw, 4 * (gap + C)), dev(z, 4 * (gap + hd)), dev(a, 4 * (gap + H)),
-                dev(b, 4 * (gap + H * c->g_hh)), ld, dc, ds, dy, T);
+                dev(b, 4 * (gap + H * c->g_hh)), ld, dc, ds, dy, T, 0);
     if (fetch("gdp conv", conv, dc, nc) || fetch("gdp state", S, ds, ns)) return -1;
     return done("gdp", y, dy, ny);
 }
@@ -733,6 +733,14 @@ int kt_ml5_crelu2(float* x, int n, float clamp) {
     float* dx = dev(x, 4 * (size_t) n);
     kc_ml5_crelu2(0, dx, n, clamp);
     return done("crelu2", x, dx, 4 * (size_t) n);
+}
+
+int kt_ml5_resnorm(float* x, const float* u, int n, const float* w, float eps, float* y, int T) {
+    size_t row = sizeof(float) * (size_t) n, size = row*T;
+    float *dx = dev(x, size), *dy = dev(NULL, size);
+    kc_ml5_resnorm(0, dx, u ? dev(u, size) : NULL, dev(w, row), dy, n, T, eps);
+    if (fetch("residual", x, dx, size)) return -1;
+    return done("resnorm", y, dy, size);
 }
 
 int kt_ml5_layernorm(const float* x, int n, const float* w, const float* b, float eps, float* y, int T) {

@@ -2,6 +2,7 @@
 // params.json is a Mistral Large 5 configuration, the qwen4 engine (engine/qwen4_api.c) when config.json is a qwen4_exp
 // configuration, else the MoVA engine (mova_ext.h too). engine_mova.h, engine_qwen4.h and engine_ml5.h rename each.
 #include <stdlib.h>
+#include <stdio.h>
 
 #include "engine_api.h"
 #include "ml5_cfg.h"
@@ -22,6 +23,8 @@ struct Q4Api;
 #include "engine_unname.h"
 int m5_eng_generate_pick(struct M5Api* e, int seq, int n_new, EngPick pick, void* ctx, int32_t* out, EngStats* st);
 int m5_eng_draft_sampling(struct M5Api* e, float temp, uint64_t seed);
+int m5_eng_draft_limit(struct M5Api* e);
+int m5_eng_generate_chunk(struct M5Api* e, int seq, int n_new, EngPick pick, void* ctx, int32_t* out, EngStats* st);
 
 enum { K_MOVA, K_QWEN, K_ML5 };
 struct Eng {
@@ -40,6 +43,11 @@ Eng* eng_open(const EngOpts* o, char* err, int errlen) {
     e->kind = o && o->model_dir && !ml5_cfg_load(&m, o->model_dir, ignore, sizeof ignore) ? K_ML5
             : o && o->model_dir && !qwen4_cfg_load(&c, o->model_dir, ignore, sizeof ignore) ? K_QWEN : K_MOVA;
     err[0] = 0;
+    if (e->kind != K_ML5 && o && o->ml5_mtp) {
+        snprintf(err, errlen, "--mtp is for Mistral Large 5 only");
+        free(e);
+        return NULL;
+    }
     e->h = e->kind == K_ML5 ? (void*) m5_eng_open(o, err, errlen) : e->kind == K_QWEN ? (void*) q4_eng_open(o, err, errlen)
          : (void*) mova_eng_open(o, err, errlen);
     if (!e->h) { free(e); return NULL; }
@@ -71,6 +79,16 @@ int eng_generate(Eng* e, const int* seqs, int nseq, int n_new, int mode, int32_t
 int eng_generate_pick(Eng* e, int seq, int n_new, EngPick pick, void* ctx, int32_t* out, EngStats* st) {   // qwen4_ext.h
     return e->kind == K_ML5 ? m5_eng_generate_pick(e->h, seq, n_new, pick, ctx, out, st)
          : e->kind == K_QWEN ? q4_eng_generate_pick(e->h, seq, n_new, pick, ctx, out, st) : -1;
+}
+int eng_generate_chunk(Eng* e, int seq, int n_new, EngPick pick, void* ctx, int32_t* out, EngStats* st) {
+    if (e->kind == K_ML5) return m5_eng_generate_chunk(e->h, seq, n_new, pick, ctx, out, st);
+    return eng_generate_pick(e, seq, n_new, pick, ctx, out, st);
+}
+int eng_draft_limit(Eng* e) {
+    if (e->kind == K_ML5) return m5_eng_draft_limit(e->h);
+    const char* dk = getenv("Q4E_DRAFTS");
+    if (e->kind != K_QWEN || !dk || atoi(dk) < 1) return 0;
+    return atoi(dk) < ENG_MAX_DRAFTS ? atoi(dk) : ENG_MAX_DRAFTS;
 }
 int eng_draft_sampling(Eng* e, float temp, uint64_t seed) {
     return e->kind == K_ML5 ? m5_eng_draft_sampling(e->h, temp, seed) : e->kind == K_QWEN ? q4_eng_draft_sampling(e->h, temp, seed) : -1;

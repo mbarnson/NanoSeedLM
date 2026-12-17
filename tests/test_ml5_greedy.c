@@ -20,7 +20,7 @@ int main(int argc, char** argv) {
     const char* dir = argc > 1 ? argv[1] : getenv("ML5_DIR");
     if (!dir) { printf("SKIP: no model folder (ML5_DIR)\n"); return 77; }
     char err[512] = "";
-    M5EOpts o = {4096, 0, "out/res"};
+    M5EOpts o = {4096, 0, "out/res", 0};
     M5Eng* e = m5e_open(dir, &o, err, sizeof err);
     if (!e) { printf("FAIL: open: %s\n", err); return 1; }
     FILE* f = fopen("tests/data/ml5_greedy_golden.json", "rb");

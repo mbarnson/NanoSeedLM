@@ -8,8 +8,9 @@ typedef struct { int n; float clamp; int pad[2]; } Ml5ActArgs;                 /
 typedef struct { int n; float eps; int pad[2]; } Ml5LnArgs;                    // LayerNorm of rows of n values
 typedef struct { int E, k; float scale; int pad; } Ml5RouteArgs;               // experts (<= 1024), top k (<= 32), routed_scale
 typedef struct { int d, R; float eps, forget; int write, nread, pad[2]; } Ml5WideArgs;   // R streams (<= 8) of d values; 0 to 2 reads
-typedef struct { int C, K, T, ld, pad[4]; } Ml5ConvArgs;                       // GDP conv: channels, kernel, tokens, row stride
-typedef struct { int H, dk, dv, hh, T, ld, aoff, boff; } Ml5GdpArgs;           // GDP step: a and b at row offsets aoff, boff
+typedef struct { int n, stride, add; float eps; } Ml5ResArgs;                 // residual and RMSNorm, output stride in floats
+typedef struct { int C, K, T, ld, save, pad[3]; } Ml5ConvArgs;                // save: store state after every tentative row
+typedef struct { int H, dk, dv, hh, T, ld, aoff, boff, save; } Ml5GdpArgs;
 typedef struct { int H, dv, T, ld, zoff; float eps; int pad[2]; } Ml5GNormArgs;   // GDP output: z at row offset zoff
 typedef struct { int nh, nkv, hd, pos0, k, qld; float scale; int pad; } Ml5AttArgs;   // MQA rows at pos0 + t; k: sel's row width
 typedef struct { int R, K, P, xdiv; } Ml5MxArgs;                           // MXFP4 rows: R x K a slice, P pairs
@@ -45,6 +46,22 @@ kernel void k_ml5_crelu2(constant Ml5ActArgs& a [[buffer(0)]], device float* x [
     if ((int) i >= a.n) return;
     const float t = a.clamp * tanh(x[i] / a.clamp);
     x[i] = t > 0 ? t * t : 0.0f;
+}
+
+// One output row per group. The two halves of the MTP projection input use stride 2 * n.
+kernel void k_ml5_resnorm(constant Ml5ResArgs& a [[buffer(0)]], device float* x [[buffer(1)]], device const float* u [[buffer(2)]],
+                          device const float* w [[buffer(3)]], device float* y [[buffer(4)]], uint t [[threadgroup_position_in_grid]],
+                          uint tid [[thread_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
+    threadgroup float red[32];
+    const ulong base = (ulong) t * a.n;
+    float ss = 0;
+    for (int j = (int) tid; j < a.n; j += 256) {
+        float v = x[base + j];
+        if (a.add) x[base + j] = v = v + u[base + j];
+        ss += v * v;
+    }
+    const float r = rsqrt(tg_sum(ss, red, lane, sg, 8) / a.n + a.eps);
+    for (int j = (int) tid; j < a.n; j += 256) y[(ulong) t * a.stride + j] = x[base + j] * (r * w[j]);
 }
 
 // Threadgroup = one row (256 threads)
@@ -166,6 +183,8 @@ kernel void k_ml5_gdp_conv(constant Ml5ConvArgs& a [[buffer(0)]], device const f
         cv[(ulong) t * C + ch] = acc * sigm(acc);
         for (int k = 0; k + 1 < K - 1; ++k) st[k] = st[k + 1];
         if (K > 1) st[K - 2] = x;
+        if (a.save && t + 1 < a.T)
+            for (int k = 0; k < K - 1; ++k) conv[((ulong) (t + 1) * (K - 1) + k) * C + ch] = st[k];
     }
     for (int k = 0; k < K - 1; ++k) conv[(ulong) k * C + ch] = st[k];
 }
@@ -224,6 +243,8 @@ kernel void k_ml5_gdp_step(GDP_STEP_ARGS) {
         for (int j = 0; j < DJ; ++j) yq += s[j] * qp[j];
         for (ushort o = 1; o < SPLIT; o <<= 1) yq += simd_shuffle_xor(yq, o);
         if (p == 0 && live) y[(ulong) t * H * dv + (ulong) h * dv + i] = yq * sq;
+        if (a.save && live && t + 1 < a.T)
+            for (int j = 0; j < DJ; ++j) St[((ulong) (t + 1) * H * DK + j) * dv] = s[j];
     }
     if (live)
         for (int j = 0; j < DJ; ++j) St[(ulong) j * dv] = s[j];

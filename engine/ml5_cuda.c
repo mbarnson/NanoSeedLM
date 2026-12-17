@@ -30,6 +30,13 @@ typedef struct {
     int layer;
 } Blk;
 
+typedef struct {
+    int depth, pending;
+    int32_t batch[4], *best;
+    MW proj;
+    float *ne, *nh, *norm, *pair, *res, *prev, *hid;
+} Mtp;
+
 enum { STAGE_THREADS = 4 };
 typedef struct {
     M5Eng* e;
@@ -45,6 +52,7 @@ struct M5Eng {
     char err[256];
     int max_pos, rows, pos;
     Blk* blk;
+    Mtp mt;
     const NsTensor* emb;
     MW out;
     float *readout, *fnorm;
@@ -106,6 +114,12 @@ static void bf_to_float(float* out, const uint8_t* p, size_t n) {
 
 static const NsTensor* bt(M5Eng* e, int b, const char* leaf) {
     char name[192];
+    if (b == e->c.n_blocks) {
+        snprintf(name, sizeof name, "mtp_layers.0.%s", leaf);
+        const NsTensor* t = ns_find(&e->nm, name);
+        if (!t) fail(e, "%s missing", name);
+        return t;
+    }
     for (int k = 0; k < 2; ++k) {
         const int sub = k ? e->c.sub_ffn[b] : e->c.sub_mix[b];
         if (sub < 0) continue;
@@ -175,11 +189,15 @@ static void load_block(M5Eng* e, int b) {
     const Ml5Cfg* c = &e->c;
     Blk* L = &e->blk[b];
     const int d = c->d, R = c->streams;
-    L->ar = bvec(e, b, "attention_connection.reader.read_logit", R);
-    L->aw = bvec(e, b, "attention_connection.writer.write_logit", R);
-    L->at = bvec(e, b, "attention_connection.writer.discount.retention_logit", R);
+    const int draft = b == c->n_blocks;
+    const char ffn_kind = draft ? 'E' : c->ffn[b];
+    if (!draft) {
+        L->ar = bvec(e, b, "attention_connection.reader.read_logit", R);
+        L->aw = bvec(e, b, "attention_connection.writer.write_logit", R);
+        L->at = bvec(e, b, "attention_connection.writer.discount.retention_logit", R);
+    }
     L->an = bvec(e, b, "attention_norm.weight", d);
-    if (c->mixer[b] == 'M') {
+    if (!draft && c->mixer[b] == 'M') {
         const int H = c->g_heads, dk = c->g_dk, dv = c->g_dv, hh = c->g_hh, K = c->g_conv;
         const int nq = H * dk, nk = H * hh * dk, nv = H * hh * dv, C = ml5_cfg_gdp_conv(c);
         L->wq = bmw(e, b, "attention.wq.weight", nq, d);
@@ -201,8 +219,8 @@ static void load_block(M5Eng* e, int b) {
         L->A_log = bvec(e, b, "attention.decay.A_log", H);
         L->dt_bias = bvec(e, b, "attention.decay.dt_bias", H);
         L->onorm = bvec(e, b, "attention.o_norm.weight", H * dv);
-        L->conv = F((size_t) (K - 1) * C);
-        L->S = F((size_t) H * dk * dv);
+        L->conv = F((1 + e->mt.depth) * ml5_gdp_conv_len(c));
+        L->S = F((1 + e->mt.depth) * ml5_gdp_state_len(c));
     } else {
         const int nq = c->n_head * c->head_dim, nkv = c->n_kv * c->head_dim;
         L->q = bmw(e, b, "attention.wq.weight", nq, d);
@@ -223,24 +241,27 @@ static void load_block(M5Eng* e, int b) {
             L->IK = F((size_t) e->max_pos * D);
         }
     }
-    if (c->ffn[b]) {
-        L->fr = bvec(e, b, "ffn_connection.reader.read_logit", R);
-        L->fw = bvec(e, b, "ffn_connection.writer.write_logit", R);
-        L->ft = bvec(e, b, "ffn_connection.writer.discount.retention_logit", R);
+    if (ffn_kind) {
+        if (!draft) {
+            L->fr = bvec(e, b, "ffn_connection.reader.read_logit", R);
+            L->fw = bvec(e, b, "ffn_connection.writer.write_logit", R);
+            L->ft = bvec(e, b, "ffn_connection.writer.discount.retention_logit", R);
+        }
         L->fn = bvec(e, b, "ffn_norm.weight", d);
     }
-    if (c->ffn[b] == '-') {
+    if (ffn_kind == '-') {
         L->w1 = bmw(e, b, "ffn.ffn.w1.weight", c->ff_dense, d);
         L->w2 = bmw(e, b, "ffn.ffn.w2.weight", d, c->ff_dense);
-    } else if (c->ffn[b] == 'E') {
+    } else if (ffn_kind == 'E') {
         char name[96];
-        L->sr = bvec(e, b, "shortcut_moe_reader.read_logit", R);
+        if (!draft) L->sr = bvec(e, b, "shortcut_moe_reader.read_logit", R);
         L->sn = bvec(e, b, "shortcut_moe_pre_norm.weight", d);
         L->gate = bmw(e, b, "gate.weight", c->n_exp, d);
         L->down = bmw(e, b, "routed_expert_down_proj.weight", c->latent, d);
         L->up = bmw(e, b, "routed_expert_up_proj.weight", d, c->latent);
         L->lnorm = bvec(e, b, "routed_expert_norm.weight", c->latent);
-        snprintf(name, sizeof name, "layers.%d.router_biases", c->sub_mix[b]);
+        if (draft) snprintf(name, sizeof name, "mtp_layers.0.router_biases");
+        else snprintf(name, sizeof name, "layers.%d.router_biases", c->sub_mix[b]);
         L->bias = f32_entry(e, name, c->n_exp);
         L->w1 = bmw(e, b, "shared_experts.w1.weight", c->ff_shared, d);
         L->w2 = bmw(e, b, "shared_experts.w2.weight", d, c->ff_shared);
@@ -423,6 +444,7 @@ const char* m5e_error(const M5Eng* e) { return e->err; }
 
 void m5e_reset(M5Eng* e) {
     e->pos = 0;
+    e->mt.pending = 0;
     // An interrupted upload may have left a slot marked present before its copy finished.
     int invalidate = e->err[0] && e->pool.slots;
     e->err[0] = 0;
@@ -465,9 +487,18 @@ M5Eng* m5e_open(const char* model_dir, const M5EOpts* o, char* err, int errlen) 
         m5e_close(e);
         return NULL;
     }
-    e->experts = calloc((size_t) c->n_blocks * c->n_exp * 2, sizeof(*e->experts));
+    int depth = o ? o->mtp : 0;
+    if (depth == -1) depth = c->mtp_depth;
+    if (depth < 0 || depth > c->mtp_depth || depth >= e->rows) {
+        snprintf(err, errlen, "ML5 MTP needs Nano draft weights and at least depth + 1 rows");
+        m5e_close(e);
+        return NULL;
+    }
+    e->mt.depth = depth;
+    int blocks = c->n_blocks + (depth != 0);
+    e->experts = calloc((size_t) blocks * c->n_exp * 2, sizeof(*e->experts));
     e->embed = malloc(4 * (size_t) e->rows * c->streams * c->d);
-    e->blk = calloc(c->n_blocks, sizeof(Blk));
+    e->blk = calloc(blocks, sizeof(Blk));
     if (!e->embed || !e->experts || !e->blk) fail(e, "out of host memory");
     e->emb = ns_find(&e->nm, "tok_embeddings.weight");
     if (!e->emb || e->emb->enc != NS_BF16 || e->emb->rows != c->vocab || e->emb->cols != c->d) fail(e, "tok_embeddings.weight: not BF16 [%d, %d]", c->vocab, c->d);
@@ -475,7 +506,7 @@ M5Eng* m5e_open(const char* model_dir, const M5EOpts* o, char* err, int errlen) 
     if (!e->out.b) fail(e, "output.weight: missing");
     e->readout = vec_of(e, ns_find(&e->nm, "wide_residual_readout.read_logit"), c->streams);
     e->fnorm = vec_of(e, ns_find(&e->nm, "norm.weight"), c->d);
-    for (int b = 0; b < c->n_blocks && !e->err[0]; ++b) load_block(e, b);
+    for (int b = 0; b < blocks && !e->err[0]; ++b) load_block(e, b);
     const int Rw = e->rows, d = c->d, Fm = c->ff_dense > c->ff_shared ? c->ff_dense : c->ff_shared;
     const int ld = ml5_cfg_gdp_conv(c) + c->g_heads * c->g_dv + c->g_heads + c->g_heads * c->g_hh, P = Rw * c->top_k;
     e->S = F((size_t) Rw * c->streams * d);
@@ -490,6 +521,19 @@ M5Eng* m5e_open(const char* model_dir, const M5EOpts* o, char* err, int errlen) 
         e->QN = F((size_t) Rw * d); e->IQ = F((size_t) Rw * c->ix_heads * c->ix_dim); e->IW = F((size_t) Rw * c->ix_heads);
         e->IKr = F((size_t) Rw * c->ix_dim); e->SC = F((size_t) Rw * e->max_pos); e->sel = dbuf(e, NULL, 4 * (size_t) Rw * c->ix_topk);
     }
+    if (depth && !e->err[0]) {
+        Mtp* m = &e->mt;
+        m->ne = vec_of(e, ns_find(&e->nm, "mtp_norm_e.weight"), d);
+        m->nh = vec_of(e, ns_find(&e->nm, "mtp_norm_h.weight"), d);
+        m->norm = vec_of(e, ns_find(&e->nm, "mtp_norm.weight"), d);
+        m->proj = mw_of(e, ns_find(&e->nm, "mtp_linear.weight"), d, 2*d);
+        if (!m->proj.b) fail(e, "missing mtp_linear.weight");
+        m->pair = F(2 * Rw * d);
+        m->res = F(Rw * d);
+        m->prev = F(d);
+        m->hid = F(Rw * d);
+        m->best = dbuf(e, NULL, sizeof(int32_t));
+    }
     build_cache(e);
     if (e->layers && !e->err[0]) stage_start(e, threads);
     if (!e->err[0]) m5e_reset(e);
@@ -499,6 +543,10 @@ M5Eng* m5e_open(const char* model_dir, const M5EOpts* o, char* err, int errlen) 
 
 static void mv(MW w, const float* x, float* y, int T) {
     kc_ml5_linear(0, w.b, w.cols, w.rows, x, y, w.rows, T, 0);
+}
+
+static int copy_device(M5Eng* e, float* dst, const float* src, size_t n) {
+    return gpu(e, cudaMemcpyAsync(dst, src, n * sizeof(float), cudaMemcpyDeviceToDevice, 0), "copy ML5 state");
 }
 
 static void gdp(M5Eng* e, Blk* L, int T) {
@@ -513,29 +561,35 @@ static void gdp(M5Eng* e, Blk* L, int T) {
         col += w.rows;
     }
     Ml5GdpW gw = {L->conv_w, L->A_log, L->dt_bias, L->onorm};
-    kc_ml5_gdp(0, c, &gw, e->G, e->G + C, e->G + C + hd, e->G + C + hd + H, ld, L->conv, L->S, e->y, T);
+    kc_ml5_gdp(0, c, &gw, e->G, e->G + C, e->G + C + hd, e->G + C + hd + H, ld,
+                L->conv, L->S, e->y, T, e->mt.pending != 0);
     mv(L->wo, e->y, e->u, T);
 }
 
-static void mqa(M5Eng* e, Blk* L, int T) {
+static void cache_keys(M5Eng* e, Blk* L, int T, int pos) {
     const Ml5Cfg* c = &e->c;
-    int width = c->head_dim * c->n_kv, pos = e->pos;
-    mv(L->q, e->xm, e->Q, T);
+    int width = c->head_dim * c->n_kv;
     mv(L->k, e->xm, e->KK, T);
     mv(L->v, e->xm, e->VV, T);
     kc_pack_input_bf16(0, e->KK, L->K + (size_t) pos * width, (size_t) T * width);
     kc_pack_input_bf16(0, e->VV, L->V + (size_t) pos * width, (size_t) T * width);
-    int sparse = c->ix_topk && pos + T > c->ix_topk;
     if (c->ix_topk) {
         mv(L->iwk, e->xm, e->IKr, T);
         kc_ml5_layernorm(0, e->IKr, c->ix_dim, L->ikn_w, L->ikn_b, c->ix_eps, L->IK + (size_t) pos * c->ix_dim, T);
-        if (sparse) {
-            kc_ml5_layernorm(0, e->xm, c->d, L->iqn_w, L->iqn_b, c->ix_eps, e->QN, T);
-            mv(L->iwq, e->QN, e->IQ, T);
-            mv(L->iwp, e->xm, e->IW, T);
-            // The common positive score scale does not change the ordering.
-            kc_ml5_ix(0, c, e->IQ, e->IW, L->IK, pos + T, pos, e->sel, e->nsel, T, e->SC);
-        }
+    }
+}
+
+static void mqa(M5Eng* e, Blk* L, int T, int pos) {
+    const Ml5Cfg* c = &e->c;
+    mv(L->q, e->xm, e->Q, T);
+    cache_keys(e, L, T, pos);
+    int sparse = c->ix_topk && pos + T > c->ix_topk;
+    if (sparse) {
+        kc_ml5_layernorm(0, e->xm, c->d, L->iqn_w, L->iqn_b, c->ix_eps, e->QN, T);
+        mv(L->iwq, e->QN, e->IQ, T);
+        mv(L->iwp, e->xm, e->IW, T);
+        // The common positive score scale does not change the ordering.
+        kc_ml5_ix(0, c, e->IQ, e->IW, L->IK, pos + T, pos, e->sel, e->nsel, T, e->SC);
     }
     kc_ml5_attend(0, c, e->Q, L->K, L->V, pos, e->sel, sparse ? e->nsel : NULL, e->O, T);
     mv(L->o, e->O, e->u, T);
@@ -560,6 +614,62 @@ static int ffn(M5Eng* e, Blk* L, int T, int moe) {
     return 0;
 }
 
+// Megatron MTP pairs the next token embedding with the preceding normalized hidden row.
+// During a draft chain the next hidden row comes from the draft head itself.
+static int mt_input(M5Eng* e, const int32_t* ids, float* hidden, int T) {
+    Mtp* m = &e->mt;
+    const int d = e->c.d;
+    const size_t row = sizeof(float) * d;
+    for (int i = 0; i < T; ++i)
+        bf_to_float(e->embed + i*d, e->emb->s[0].p + 2 * (size_t) ids[i] * d, d);
+    if (gpu(e, cudaMemcpy(e->xf, e->embed, T*row, cudaMemcpyHostToDevice), "draft embedding")) return -1;
+    kc_ml5_resnorm(0, e->xf, NULL, m->ne, e->u, d, T, e->c.eps);
+    kc_ml5_resnorm(0, hidden, NULL, m->nh, e->xs, d, T, e->c.eps);
+    if (gpu(e, cudaMemcpy2DAsync(m->pair, 2*row, e->u, row, row, T, cudaMemcpyDeviceToDevice, 0), "draft tokens") ||
+        gpu(e, cudaMemcpy2DAsync(m->pair+d, 2*row, e->xs, row, row, T, cudaMemcpyDeviceToDevice, 0), "draft hidden")) return -1;
+    mv(m->proj, m->pair, m->res, T);
+    kc_ml5_resnorm(0, m->res, NULL, e->blk[e->c.n_blocks].an, e->xm, d, T, e->c.eps);
+    return 0;
+}
+
+// Update the draft cache with target states, including the boundary between prompt chunks.
+// During verification the first pair already used the correct target state. Its KV stays.
+static int mt_update(M5Eng* e, const int32_t* ids, int T, int pos) {
+    Mtp* m = &e->mt;
+    const int d = e->c.d, boundary = pos > 0 && !m->pending;
+    if (boundary && copy_device(e, m->hid, m->prev, d)) return -1;
+    if (T > 1 && copy_device(e, m->hid + boundary*d, e->xm, (size_t) (T-1)*d)) return -1;
+    if (copy_device(e, m->prev, e->xm + (T-1)*d, d)) return -1;
+    int n = T - 1 + boundary;
+    if (n) {
+        if (mt_input(e, ids + (1-boundary), m->hid, n)) return -1;
+        cache_keys(e, &e->blk[e->c.n_blocks], n, pos - boundary);
+    }
+    return 0;
+}
+
+static int mt_predict(M5Eng* e, int depth) {
+    Mtp* m = &e->mt;
+    const Ml5Cfg* c = &e->c;
+    Blk* L = &e->blk[c->n_blocks];
+    for (int i = 0; i < depth; ++i) {
+        if (mt_input(e, m->batch + i, i ? m->hid : m->prev, 1)) return -1;
+        kc_ml5_resnorm(0, m->res, NULL, L->sn, e->xs, c->d, 1, c->eps);
+        mv(L->gate, e->xs, e->lg, 1);
+        kc_ml5_route(0, c, e->lg, L->bias, e->ids, e->wt, 1);
+        if (request_experts(e, L->layer, c->top_k)) return -1;
+        mqa(e, L, 1, e->pos - 1 + i);
+        kc_ml5_resnorm(0, m->res, e->u, L->fn, e->xf, c->d, 1, c->eps);
+        if (ffn(e, L, 1, 1)) return -1;
+        kc_ml5_resnorm(0, m->res, e->u, m->norm, m->hid, c->d, 1, c->eps);
+        mv(e->out, m->hid, e->LG, 1);
+        kc_argmax(0, e->LG, m->best, c->vocab, 1);
+        if (gpu(e, cudaMemcpy(m->batch+i+1, m->best, sizeof(int32_t), cudaMemcpyDeviceToHost), "draft id")) return -1;
+        if (m->batch[i+1] < 0 || m->batch[i+1] >= c->vocab) return fail(e, "invalid draft id");
+    }
+    return 0;
+}
+
 static int forward_rows(M5Eng* e, const int32_t* ids, int T, float* logits) {
     const Ml5Cfg* c = &e->c;
     const int d = c->d, SD = c->streams * d;
@@ -578,7 +688,7 @@ static int forward_rows(M5Eng* e, const int32_t* ids, int T, float* logits) {
             if (request_experts(e, L->layer, T * c->top_k)) return -1;
         }
         if (c->mixer[b] == 'M') gdp(e, L, T);
-        else mqa(e, L, T);
+        else mqa(e, L, T, e->pos);
         kc_ml5_wide(0, c, e->S, e->u, L->aw, L->at, L->fr, L->fn, e->xf, NULL, NULL, NULL, T);
         if (c->ffn[b]) {
             if (ffn(e, L, T, c->ffn[b] == 'E')) return -1;
@@ -586,18 +696,57 @@ static int forward_rows(M5Eng* e, const int32_t* ids, int T, float* logits) {
         }
         if (gpu(e, cudaGetLastError(), "ML5 block")) return -1;
     }
-    if (logits) {
+    if (logits || e->mt.depth)
         kc_ml5_wide(0, c, e->S, NULL, NULL, NULL, e->readout, e->fnorm, e->xm, NULL, NULL, NULL, T);
+    if (logits) {
         mv(e->out, e->xm, e->LG, T);
         if (gpu(e, cudaMemcpy(logits, e->LG, 4 * (size_t) T * c->vocab, cudaMemcpyDeviceToHost), "logits")) return -1;
     }
+    if (e->mt.depth && !e->mt.pending && mt_update(e, ids, T, e->pos)) return -1;
     if (gpu(e, cudaStreamSynchronize(0), "ML5 forward")) return -1;
     e->pos += T;
     return 0;
 }
 
+int m5e_drafts(const M5Eng* e) { return e->mt.depth; }
+
+int m5e_verify(M5Eng* e, int32_t pending, int depth, int32_t* batch, float* logits) {
+    Mtp* m = &e->mt;
+    if (e->err[0]) return -1;
+    if (!batch || !logits || !e->pos || m->pending || depth < 1 || depth > m->depth ||
+        depth >= e->max_pos - e->pos || pending < 0 || pending >= e->c.vocab)
+        return fail(e, "invalid ML5 draft request");
+    m->batch[0] = pending;
+    if (mt_predict(e, depth)) return -1;
+    m->pending = depth + 1;
+    memcpy(batch, m->batch, m->pending * sizeof(*batch));
+    return forward_rows(e, m->batch, m->pending, logits);
+}
+
+int m5e_commit(M5Eng* e, int keep) {
+    Mtp* m = &e->mt;
+    if (e->err[0]) return -1;
+    if (keep < 1 || keep > m->pending) return fail(e, "invalid ML5 commit");
+    // Both attention caches overwrite rejected rows on the next step. Only GDP needs explicit restoration.
+    if (keep < m->pending) {
+        size_t ns = ml5_gdp_state_len(&e->c), nc = ml5_gdp_conv_len(&e->c);
+        for (int b = 0; b < e->c.n_blocks; ++b) {
+            Blk* L = &e->blk[b];
+            if (!L->S) continue;
+            if (copy_device(e, L->S, L->S + keep*ns, ns) ||
+                copy_device(e, L->conv, L->conv + keep*nc, nc)) return -1;
+        }
+    }
+    int pos = e->pos - m->pending;
+    if (mt_update(e, m->batch, keep, pos) || gpu(e, cudaStreamSynchronize(0), "ML5 commit")) return -1;
+    m->pending = 0;
+    e->pos = pos + keep;
+    return 0;
+}
+
 int m5e_forward(M5Eng* e, const int32_t* ids, int n, float* logits) {
     if (e->err[0]) return -1;
+    if (e->mt.pending) return fail(e, "uncommitted ML5 verification");
     if (n < 0 || n > e->max_pos - e->pos || (n && !ids)) return fail(e, "invalid input or context exceeded");
     for (int i = 0; i < n; ++i)
         if (ids[i] < 0 || ids[i] >= e->c.vocab) return fail(e, "token %d out of range", ids[i]);

@@ -45,6 +45,22 @@ static __global__ void layernorm(const float* x, int n, const float* w, const fl
     for (int j = threadIdx.x; j < n; j += blockDim.x) y[j] = (x[j] - m) * scale * w[j] + b[j];
 }
 
+static __global__ void resnorm(float* x, const float* u, const float* w, float* y, int d, float eps) {
+    size_t base = (size_t) blockIdx.x * d;
+    float ss = 0;
+    for (int j = threadIdx.x; j < d; j += blockDim.x) {
+        float v = x[base + j];
+        if (u) x[base + j] = v = v + u[base + j];
+        ss += v * v;
+    }
+    float scale = rsqrtf(block_sum(ss) / d + eps);
+    for (int j = threadIdx.x; j < d; j += blockDim.x) y[base + j] = x[base + j] * (scale * w[j]);
+}
+
+void kc_ml5_resnorm(cudaStream_t s, float* x, const float* u, const float* w, float* y, int d, int T, float eps) {
+    resnorm<<<T, 256, 0, s>>>(x, u, w, y, d, eps);
+}
+
 // One block per token. A second reader can use the same updated residual streams.
 static __global__ void wide(int d, int streams, float eps, float forget, float* S, const float* u,
                             const float* wl, const float* tl, const float* r0, const float* w0, float* x0,
@@ -118,7 +134,7 @@ static __global__ void route(int E, int k, float scale, const float* logits, con
 // The convolution history stays in channel order across calls, even for short chunks.
 static __global__ void gdp(int H, int dk, int dv, int hh, int K, float eps, Ml5GdpW w,
                            const float* raw, const float* z, const float* a, const float* b, int ld,
-                           float* conv, float* state, float* y, int T) {
+                           float* conv, float* state, float* y, int T, int save) {
     extern __shared__ float sm[];
     int h = blockIdx.x, i = threadIdx.x;
     int width = dk + hh * (dk + dv), C = H * width;
@@ -137,6 +153,7 @@ static __global__ void gdp(int H, int dk, int dv, int hh, int K, float eps, Ml5G
             for (int r = 0; r < K - 1; ++r) {
                 acc += cw[r] * conv[r * C + ch];
                 conv[r * C + ch] = r == K - 2 ? cur : conv[(r + 1) * C + ch];
+                if (save && t + 1 < T) conv[((size_t) (t + 1) * (K - 1) + r) * C + ch] = conv[r * C + ch];
             }
             sm[j] = acc * sigmoid(acc);
         }
@@ -166,6 +183,9 @@ static __global__ void gdp(int H, int dk, int dv, int hh, int K, float eps, Ml5G
         }
         float norm = rsqrtf(block_sum(out * out) / dv + eps);
         if (i < dv) y[((size_t) t * H + h) * dv + i] = out * norm * w.norm_w[h * dv + i];
+        // block_sum synchronized the state writes. Keep the prefix before processing the next row.
+        if (save && t + 1 < T)
+            for (int j = i; j < dk * dv; j += blockDim.x) state[(size_t) (t + 1) * H * dk * dv + j] = S[j];
     }
     __syncthreads();
     for (int j = i; j < dk * dv; j += blockDim.x) state[j] = S[j];
@@ -333,11 +353,11 @@ static __global__ void mxfp4(const WSlice* slices, int K, int R, const float* x,
 }
 
 void kc_ml5_gdp(cudaStream_t s, const Ml5Cfg* c, const Ml5GdpW* w, const float* raw, const float* z, const float* a,
-                const float* b, int ld, float* conv, float* state, float* y, int T) {
+                const float* b, int ld, float* conv, float* state, float* y, int T, int save) {
     int dk = c->g_dk, dv = c->g_dv;
     size_t shared = sizeof(float) * (dk * dv + dk + c->g_hh * (dk + dv));
     gdp<<<c->g_heads, 128, shared, s>>>(c->g_heads, dk, dv, c->g_hh, c->g_conv, c->eps, *w, raw, z, a, b, ld,
-                                       conv, state, y, T);
+                                       conv, state, y, T, save);
 }
 
 void kc_ml5_wide(cudaStream_t s, const Ml5Cfg* c, float* S, const float* u, const float* wl, const float* tl,

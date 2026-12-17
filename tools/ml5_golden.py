@@ -304,7 +304,9 @@ TINY = {
             "num_shared_experts": 1, "expert_latent_dim": 32, "expert_latent_rms_norm": True, "shortcut_moe_pos1": True,
             "experts_fake_quant": "mxfp4", "renorm_strategy": "NORMALIZED_SIGMOID", "use_load_balancing_bias": True,
             "router_bias_space": "score"},
-    "mtp": None,
+    "mtp": {"n_layers": 1, "depth": 3, "target_activation_layers": "-1", "norm_strategy": "megatron",
+            "is_moe": True, "nope": "nope", "shortcut_moe": True,
+            "dsa": {"topk": 6, "n_heads": 2, "head_dim": 16, "rope_head_dim": 0, "norm_eps": 1e-6}},
     "hybrid_layer_pattern": "M-M*EME*EM-",
     "layer_naming_convention": "megatron", "ffn_type": "squared_relu", "squared_relu_tanh_clamp_scale": 2.0,
     "unemb_logits_in_fp32": True,
@@ -326,6 +328,26 @@ def to_mxfp4(w):   # nearest E2M1 with an E8M0 scale per 32 that puts the block'
     code = (v[..., None] - E2M1[:8]).abs().argmin(-1) + 8 * (v < 0)   # the magnitude's code, sign in bit 3
     code = code.reshape(w.shape[0], -1).to(torch.uint8)
     return code[:, 0::2] | (code[:, 1::2] << 4), (e + 127).to(torch.uint8)
+
+
+def tiny_mtp(out, T, shard):
+    d = T["norm.weight"].numel()
+    size = sum(v.numel() * v.element_size() for v in T.values())
+    # A separate tiny draft head. Keep the target tensors, prompt RNG and golden unchanged.
+    draft = {key.replace("layers.3.", "mtp_layers.0."): v.contiguous() for key, v in T.items()
+             if key.startswith("layers.3.") and "connection." not in key and "reader." not in key}
+    for name in ("mtp_norm_e", "mtp_norm_h", "mtp_norm"):
+        draft[name + ".weight"] = T["norm.weight"].clone()
+    draft["mtp_linear.weight"] = torch.cat((T["output.weight"][:d], T["output.weight"][d:2*d]), dim=1)
+    mtp = "consolidated-mtp.safetensors"
+    save_file(draft, os.path.join(out, mtp))
+    pad8(os.path.join(out, mtp))
+    size += sum(v.numel() * v.element_size() for v in draft.values())
+    weight_map = {k: shard for k in sorted(T)}
+    weight_map.update({k: mtp for k in sorted(draft)})
+    json.dump({"metadata": {"total_size": size}, "weight_map": weight_map},
+              open(os.path.join(out, "consolidated.safetensors.index.json"), "w"), indent=2)
+    return size
 
 
 def tiny(out):
@@ -417,9 +439,7 @@ def tiny(out):
     shard = "consolidated-00001-of-00001.safetensors"
     save_file({k: v.contiguous() for k, v in T.items()}, os.path.join(out, shard))
     pad8(os.path.join(out, shard))
-    size = sum(v.numel() * v.element_size() for v in T.values())
-    json.dump({"metadata": {"total_size": size}, "weight_map": {k: shard for k in sorted(T)}},
-              open(os.path.join(out, "consolidated.safetensors.index.json"), "w"), indent=2)
+    size = tiny_mtp(out, T, shard)
 
     model = ML5(out)
     ids = [int(i) for i in torch.randint(0, V, (24,))]

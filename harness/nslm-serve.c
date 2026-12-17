@@ -82,7 +82,7 @@ static Tok* g_tok;
 static ChatModel g_cm;
 static int g_ctx = 65536;
 static int g_max_seqs = 1;
-static int g_drafts;   // Q4E_DRAFTS: a single decoding slot decodes with the MTP head's drafts (qwen4_ext.h)
+static int g_drafts;   // maximum drafts per verification when one slot decodes
 static KvDisk* g_kvd;      // the cold cache, or NULL
 static int g_kv_min = 2048;
 static int g_verbose = 1;
@@ -459,7 +459,7 @@ typedef struct Job {
     int rs_next, rs_end, restored;    // cold-cache blocks still to restore [rs_next, rs_end); tokens restored
     uint8_t (*h)[32];                 // the prompt's block hashes (cold cache)
     bool prefilled, done, eos, failed, cancel, released, hit_stop;   // hit_stop: the scheduler's own
-    EngStats st;                      // drafts proposed and accepted (Q4E_DRAFTS)
+    EngStats st;                      // drafts proposed and accepted
     double t_admit, t_prefill;
     pthread_cond_t cv;                // signalled with new tokens, at the end and on release
     struct Job* next;                 // the queue
@@ -674,7 +674,7 @@ static void* scheduler(void* arg) {
             Job* j = dec[0];
             int32_t got[ENG_MAX_DRAFTS + 1];
             const int want = j->max_tokens - j->nout < g_drafts + 1 ? j->max_tokens - j->nout : g_drafts + 1;
-            const int cnt = eng_generate_pick(g_eng, seqs[0], want, serve_pick, j, got, &j->st);
+            const int cnt = eng_generate_chunk(g_eng, seqs[0], want, serve_pick, j, got, &j->st);
             for (int k = 0; k < cnt; ++k) slot_push(&g_slots[seqs[0]], got[k]);
             pthread_mutex_lock(&g_lock);
             if (cnt < 0) { g_slots[seqs[0]].len = 0; j->failed = j->done = true; }
@@ -1176,6 +1176,7 @@ int main(int argc, char** argv) {
     if (!model || g_ctx < 64) {
         fprintf(stderr, "usage: nslm-serve --model DIR [--res out/res] [--host 127.0.0.1] [--port 8080] "
                         "[--ctx 65536] [--max-seqs N] [--kv bf16|q8|fp8|fp4] [--model-id ID] [--quiet]\n"
+                        "                  [--mtp auto|on|off|1|2|3 (ML5)] [--no-mtp]\n"
                         "                  [--api-key KEY (or NSLM_API_KEY): needed off loopback] [--allow-origin ORIGIN|*]\n"
                         "                  [--kv-disk DIR] [--kv-disk-gb 32] [--kv-disk-min 2048] [--kv-disk-days 30]\n       nslm-serve --render REQUEST.json [--model DIR]\n");
         return 2;
@@ -1194,6 +1195,12 @@ int main(int argc, char** argv) {
     EngOpts o;
     memset(&o, 0, sizeof o);
     o.model_dir = model;
+    if (opt_flag(argc, argv, "--mtp") && opt_flag(argc, argv, "--no-mtp")) {
+        fprintf(stderr, "choose one of --mtp and --no-mtp\n");
+        return 2;
+    }
+    o.ml5_mtp = opt_flag(argc, argv, "--no-mtp") ? "off" : opt(argc, argv, "--mtp", NULL);
+    if (opt_flag(argc, argv, "--mtp") && !o.ml5_mtp) { fprintf(stderr, "--mtp needs a mode\n"); return 2; }
     o.resource_dir = opt(argc, argv, "--res", res);
     o.kv_format = eng_kv_parse(opt(argc, argv, "--kv", "bf16"));
     if (o.kv_format < 0) { fprintf(stderr, "%s: --kv: bf16, q8, fp8 or fp4\n", argv[0]); return 2; }
@@ -1208,9 +1215,7 @@ int main(int argc, char** argv) {
     const double t0 = now_s();
     g_eng = eng_open(&o, err, sizeof err);
     if (!g_eng) { fprintf(stderr, "engine: %s\n", err); return 1; }
-    const char* dk = getenv("Q4E_DRAFTS");   // the qwen4 engine opens its MTP head for them; MoVA has no eng_generate_pick
-    g_drafts = dk && atoi(dk) > 0 ? (atoi(dk) < ENG_MAX_DRAFTS ? atoi(dk) : ENG_MAX_DRAFTS) : 0;
-    if (g_drafts && eng_generate_pick(g_eng, 0, 0, serve_pick, NULL, NULL, NULL) < 0) g_drafts = 0;
+    g_drafts = eng_draft_limit(g_eng);
     EngMem m;
     eng_mem(g_eng, &m);
     fprintf(stderr, "nslm-serve: loaded in %.1f s: %s", now_s() - t0, eng_describe(g_eng));
