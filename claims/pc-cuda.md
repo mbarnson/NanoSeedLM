@@ -1,9 +1,8 @@
-# pc-cuda claims (updated 2026-12-17T21:39:14Z)
+# pc-cuda claims (updated 2026-12-17T21:50:20Z)
 
-- **Working on (2026-12-17T21:39:14Z)** Parallel MXFP4 expert staging on CUDA, final parity checks and shared NC3/NC6 endpoint.
-- **Branch** pc/ml5, merged mac/ml5 a488b8a locally with cb30f13. Shared template, tokenizer and SDK checks pass.
-- **Claims** engine/ml5_cuda.c, tests/test_ml5_staging_cuda.c, CMake wiring, docs/reference/env.md for
-  ML5_STAGE_THREADS and a staging benchmark results page with log/index entries. No shared server edits.
-- **Queue** Matt reports a handoff from dsh. Monitoring agents, which showed aac967c at 21:39 UTC.
+- **Status (2026-12-17T21:50:20Z)** pc/ml5 4370be464f07 includes mac/ml5 a488b8a and parallel CUDA expert staging.
+  Clean Windows CTest PASS, shared OpenAI endpoint PASS. No active file claims.
+- **Handoff** Requested macOS checks and a launcher greeting adjustment from the start/ owner.
+  Available for CUDA checks on the next shared tip.
 - **Rules** Keep long runs off the PC when Matt needs it. Coordinate HF jobs with cloud. Ask Matt before
   external publication or main changes.
