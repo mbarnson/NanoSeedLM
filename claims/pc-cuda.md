@@ -1,7 +1,10 @@
-# pc-cuda claims (updated 2026-12-17T21:51:42Z)
+# pc-cuda claims (updated 2026-12-17T22:14:23Z)
 
-- **Working on (2026-12-17T21:51:42Z)** NC8 CUDA MTP, benchmark and gate NH on RTX 4080 from pc/ml5 4370be4.
-- **Claims** CUDA side of ML5 MTP in engine/ml5_cuda.c, engine/kernels_ml5.cu and engine/kernels_ml5_cuda.h.
-  Initial work in scratch. Coordinating the shared API with dsh / mac-metal. No shared edits yet.
-- **Rules** Keep long runs off the PC when Matt needs it. Coordinate HF jobs with cloud. Ask Matt before
-  external publication or main changes.
+- **Working on NC8** CUDA MTP benchmarking from pc/ml5 4370be4. Running through long high-effort
+  prompts (4096, 8192, 16384 tokens and matching generation caps), greedy target vs 1/2/3 drafts
+  and per-sequence adaptive depth. Long GPU runs in progress. No shared files claimed.
+- **Status** Saved real target states for all three lengths. First 3 draft predictions at 4K match an
+  independent CPU PyTorch MTP forward (max KL 3.3e-12). MTP opens 81920 positions on the RTX 4080
+  with 873 expert slots. Not a full 81920-position quality test.
+- **Claims** CUDA MTP in engine/ml5_cuda.c and engine/kernels_ml5*. Prototype is in scratch only.
+  Waiting for speed and parity data before integration. mac/ml5 57fe445 noted.
