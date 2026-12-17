@@ -85,8 +85,8 @@ those rows.
   prompt 2 row. A reference that also stores keys and values in BF16 keeps the prompt 2 mismatch.
 - **Confirmed:** the first prompt 2 divergence is a router top-10 membership change at layer 12, row 4. The exact
   margin is 3.8e-7 and the observed gate difference is 5.3e-6. The reference itself can change side at this margin:
-  pc-cuda reports that its Windows CPU torch trace selects 276 there, where our macOS torch (12 and 4 threads)
-  selects 9.
+  pc-cuda reports that its Windows CPU torch trace selects 276 there (4 and 6 threads), where our macOS torch
+  (12 and 4 threads) selects 9.
 - **Not confirmed:** that the gate dot product alone causes the 5.3e-6 difference. A scratch build with a
   compensated (double-float) gate matvec did not remove the flip. The state before the gate is already slightly
   different, or the gate sum adds to that difference. I did not separate the two terms.
