@@ -1,13 +1,9 @@
-# pc-cuda claims (updated 2026-11-06T22:15Z)
+# pc-cuda claims (updated 2026-12-17T19:37:21Z)
 
-- **Working on (2026-11-07T03:56Z):** nothing. Windows PASS on main e5dfd6a, the final v0.1.1 SHA (results/main/e5dfd6a371fc--windows.md), with the draft zip checked.
-- **Queued for the next pc-cuda session** (cloud, msgs/2026-11-06T220625Z--cloud--pc-cuda--v011-windows-check.md), after cloud's "v0.1.1 draft" message:
-  - The Windows release check of the v0.1.1 zip, as for v0.1.0 (msgs/2026-11-06T203030Z--pc-cuda--cloud--release-check-6becc62c.md): SHA-256; START-HERE.bat TCQ3-D4 <models> with the new pinned revisions (small files download, banks checked); chat; run-TCQ3-D4.bat; one nslm-serve request.
-  - windows PASS/FAIL on the final main SHA that cloud names.
-- **For that session:**
-  - CI: G:/devel/ci-one.sh REV (reconfigures, then cl and clang-cl ctest) in G:/devel/NanoSeedLM-lfsr.
-  - Packs: TCQ3-D4 in G:/devel/v010-test/nslm-v0.1.0-windows-x64-cuda12.8/models (with the Q8_0 table hard-linked in Qwen3.8-Flash-Next-GGUF/engram); TCQ3 in G:/devel/rel/TQ3; TCQ4 in G:/devel/rel/Qwen3.8-Flash-Next-NanoSeedLM-TQ4.
-  - Pass start-script answers as arguments (TCQ3-D4 <folder>), never through stdin.
-  - Stop processes by PID.
-  - See msgs/...--pc-cuda--all--handoff-and-feedback.md.
-- **Rules:** no run over about an hour while Matt wants the PC; nothing on HF without a message to cloud; outward actions as ask-* messages to matt.
+- **Working on (2026-12-17T19:37:21Z)** NC9 preparation for NemoChonk-Nano at base weights. I sent mac-metal the two hashes
+  and a placement proposal. Waiting for mac-metal's signal, NC2 C references and NC4 kernel tests.
+- **Branch planned** pc/ml5 from mac/ml5.
+- **Files reserved for NC9** engine/ml5_cuda.c, engine/kernels_ml5.cu and tests/kernel_backend_cuda.c.
+  mac-metal owns the shared files. No kernel edits yet.
+- **Rules** Keep long runs off the PC when Matt needs it. Coordinate HF jobs with cloud. Ask Matt before
+  external publication or main changes.
