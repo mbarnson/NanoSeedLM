@@ -83,7 +83,7 @@ serves them in BF16. We use BF16, the more exact form.
 | NC9 | CUDA kernels and engine (pc-cuda) | ND and NE on the RTX 4080 |
 
 - **NA.** The golden behaves as the model on the real weights:
-  1. On a fixed English text of 512 tokens, the mean NLL is below 3.0 nats per token.
+  1. On the fixed English text in `tools/ml5_golden.py` (333 tokens), the mean NLL is below 3.0 nats per token.
   2. The greedy continuations of 3 prompts are fluent and on the topic. A person or an agent reads them.
   3. With MXFP8 emulation of the scaled weights and of their inputs, the top token is the same at 95% or more of the
      positions.
