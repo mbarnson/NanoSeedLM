@@ -1041,7 +1041,7 @@ int kt_ml5_wide(const Ml5Cfg* c, float* S, const float* u, const float* write_lo
                   tlb = buf(retention_logit, 4 * (size_t) c->streams), r0b = buf(r0, 4 * (size_t) c->streams), w0b = buf(w0, 4 * D),
                   x0b = buf(NULL, 4 * D * T), r1b = buf(r1 ? r1 : r0, 4 * (size_t) c->streams), w1b = buf(r1 ? w1 : w0, 4 * D),
                   x1b = buf(NULL, 4 * D * T);
-    const Ml5WideArgs wa = {c->d, c->streams, c->eps, c->max_forget, u != NULL, r1 != NULL, {0, 0}};
+    const Ml5WideArgs wa = {c->d, c->streams, c->eps, c->max_forget, u != NULL, r1 != NULL ? 2 : 1, {0, 0}};
     if (run(^(id<MTLComputeCommandEncoder> e) {
             enc4(e, p, &wa, sizeof wa, @[Sb, ub, wlb, tlb, r0b, w0b, x0b, r1b, w1b, x1b]);
             [e dispatchThreadgroups:TGS(T, 1) threadsPerThreadgroup:TGS(256, 1)];

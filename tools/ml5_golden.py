@@ -13,6 +13,7 @@
 #   python tools/ml5_golden.py nll SNAP IDS.json [--mxfp8]                     mean NLL of each list (gate NA 1)
 #   python tools/ml5_golden.py greedy SNAP IDS.json N [--mxfp8]                N greedy tokens after each list (NA 2)
 #   python tools/ml5_golden.py agree SNAP IDS.json                             top tokens, BF16 against MXFP8 (NA 3)
+#   --kv-bf16: MQA keys and values rounded to BF16, as the engines' cache holds them
 #   --w8: only the weights with a qscale_weight in MXFP8, their inputs not (vLLM's Hopper path: HummingMxfp8LinearKernel)
 import json
 import math
@@ -87,9 +88,10 @@ def l2n(x):   # FLA l2norm: x / sqrt(sum x^2 + 1e-6)
 
 
 class ML5:
-    def __init__(self, d, mxfp8=False, w8=False):
+    def __init__(self, d, mxfp8=False, w8=False, kv_bf16=False):
         self.p = p = json.load(open(os.path.join(d, "params.json")))
         self.ck, self.mxfp8, self.w8, self.w = Ckpt(d), mxfp8, w8 or mxfp8, {}
+        self.kv_bf16 = kv_bf16   # keys and values rounded to BF16, as the engines' cache holds them
         self.d, self.eps = p["dim"], p["norm_eps"]
         self.nh, self.hd, self.nkv = p["n_heads"], p["head_dim"], p["n_kv_heads"]
         g = p["gdp"]
@@ -216,8 +218,11 @@ class ML5:
         T, nh, hd = x.shape[0], self.nh, self.hd
         A = "attention."
         q = self.blin(x, b, A + "wq.weight").view(T, nh, hd)
-        st["K"] = torch.cat([st.get("K", torch.zeros(0, hd)), self.blin(x, b, A + "wk.weight")], 0)
-        st["V"] = torch.cat([st.get("V", torch.zeros(0, hd)), self.blin(x, b, A + "wv.weight")], 0)
+        k, v = self.blin(x, b, A + "wk.weight"), self.blin(x, b, A + "wv.weight")
+        if self.kv_bf16:
+            k, v = k.to(torch.bfloat16).float(), v.to(torch.bfloat16).float()
+        st["K"] = torch.cat([st.get("K", torch.zeros(0, hd)), k], 0)
+        st["V"] = torch.cat([st.get("V", torch.zeros(0, hd)), v], 0)
         assert self.nkv == 1
         sel = self.selection(b, x, st, pos0) if self.indexed[b] else [None] * T
         o = torch.empty(T, nh, hd)
@@ -425,7 +430,8 @@ def tiny(out):
     diff = (torch.cat(pieces) - logits).abs().max().item()
     assert diff < 1e-4, f"chunked forward differs by {diff}"
     logits8 = ML5(out, mxfp8=True).forward(ids, {})
-    gold = {"ids": torch.tensor(ids, dtype=torch.int32), "logits": logits, "logits_mxfp8": logits8,
+    logits_kv = ML5(out, kv_bf16=True).forward(ids, {})
+    gold = {"ids": torch.tensor(ids, dtype=torch.int32), "logits": logits, "logits_mxfp8": logits8, "logits_kv_bf16": logits_kv,
             "streams": torch.stack(streams), "routes": torch.stack(trace).to(torch.int32)}
     path = out.rstrip("/") + "_golden.safetensors"
     save_file({k: v.contiguous() for k, v in gold.items()}, path)
@@ -476,8 +482,8 @@ def prompts(snap, out):
 
 
 def main(a):
-    mxfp8, w8 = "--mxfp8" in a, "--w8" in a
-    a = [x for x in a if x not in ("--mxfp8", "--w8")]
+    mxfp8, w8, kvb = "--mxfp8" in a, "--w8" in a, "--kv-bf16" in a
+    a = [x for x in a if x not in ("--mxfp8", "--w8", "--kv-bf16")]
     if a[0] == "tiny":
         return tiny(a[1])
     if a[0] == "prompts":
@@ -485,7 +491,7 @@ def main(a):
     torch.set_grad_enabled(False)
     lists = json.load(open(a[2]))["ids"]
     if a[0] == "logits":
-        model = ML5(a[1], mxfp8, w8)
+        model = ML5(a[1], mxfp8, w8, kvb)
         save_file({f"logits{i}": model.forward(ids, {}) for i, ids in enumerate(lists)} |
                   {f"ids{i}": torch.tensor(ids, dtype=torch.int32) for i, ids in enumerate(lists)}, a[3])
     elif a[0] == "nll":

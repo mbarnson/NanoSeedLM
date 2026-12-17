@@ -7,12 +7,18 @@
 typedef struct { int n; float clamp; int pad[2]; } Ml5ActArgs;                 // clamped ReLU^2 of n values
 typedef struct { int n; float eps; int pad[2]; } Ml5LnArgs;                    // LayerNorm of rows of n values
 typedef struct { int E, k; float scale; int pad; } Ml5RouteArgs;               // experts (<= 1024), top k (<= 32), routed_scale
-typedef struct { int d, R; float eps, forget; int write, two, pad[2]; } Ml5WideArgs;   // R streams (<= 8) of d values
+typedef struct { int d, R; float eps, forget; int write, nread, pad[2]; } Ml5WideArgs;   // R streams (<= 8) of d values; 0 to 2 reads
 typedef struct { int C, K, T, ld, pad[4]; } Ml5ConvArgs;                       // GDP conv: channels, kernel, tokens, row stride
 typedef struct { int H, dk, dv, hh, T, ld, aoff, boff; } Ml5GdpArgs;           // GDP step: a and b at row offsets aoff, boff
 typedef struct { int H, dv, T, ld, zoff; float eps; int pad[2]; } Ml5GNormArgs;   // GDP output: z at row offset zoff
 typedef struct { int nh, nkv, hd, pos0, k, qld; float scale; int pad; } Ml5AttArgs;   // MQA rows at pos0 + t; k: sel's row width
 typedef struct { int R, K, P, xdiv; } Ml5MxArgs;                           // MXFP4 rows: R x K a slice, P pairs
+typedef struct { int R, K, T, xs, ys, pad[3]; } Ml5MvArgs;                  // f32-out BF16 rows: R x K, T <= 8 rows of x
+typedef struct { int w, ss, pos0, pad; } Ml5StoreArgs;                     // cache rows: width, source row stride, first position
+typedef struct { int R, K, P, xdiv, xs, ys, which, pad; } Ml5MxTabArgs;    // MXFP4 rows by an expert table (which: 0 w1, 1 w2)
+typedef struct { int L, k, n, pad; } Ml5SumArgs;                           // expert sum: width, top k; add / rmsnorm: n values
+typedef struct { int H, D, n0, ld; float scale; int pad[3]; } Ml5IxArgs;  // indexer scores: heads, width, first row's position, row stride
+#define ML5_MV_T 8
 #define ML5_ROUTE_TG 1024
 #define ML5_MAXHH 4   // Householder steps a GDP token (k_ml5_gdp_step)
 #define ML5_ATT_SG 8   // simdgroups of an attention threadgroup
@@ -59,8 +65,8 @@ kernel void k_ml5_layernorm(constant Ml5LnArgs& a [[buffer(0)]], device const fl
 
 // ---- the residual streams ---------------------------------------------------------------------------------------------
 
-// Threadgroup = one row t (256 threads): S[t] gets the write of u[t] (a.write), then x0[t] = RMSNorm(read r0) w0 and,
-// with a.two, x1[t] = RMSNorm(read r1) w1.  ml5_write, ml5_read, ml5_rmsnorm.
+// Threadgroup = one row t (256 threads): S[t] gets the write of u[t] (a.write), then with a.nread >= 1
+// x0[t] = RMSNorm(read r0) w0, and with a.nread 2 x1[t] = RMSNorm(read r1) w1.  ml5_write, ml5_read, ml5_rmsnorm.
 kernel void k_ml5_wide(constant Ml5WideArgs& a [[buffer(0)]], device float* S [[buffer(1)]], device const float* u [[buffer(2)]],
                        device const float* wl [[buffer(3)]], device const float* tl [[buffer(4)]], device const float* r0 [[buffer(5)]],
                        device const float* w0 [[buffer(6)]], device float* x0 [[buffer(7)]], device const float* r1 [[buffer(8)]],
@@ -73,7 +79,8 @@ kernel void k_ml5_wide(constant Ml5WideArgs& a [[buffer(0)]], device float* S [[
         keep[i] = 1.0f - a.forget * sigm(-tl[i]);
         wr[i] = 2.0f * sigm(wl[i]);
         f0[i] = sigm(r0[i]);
-        f1[i] = a.two ? sigm(r1[i]) : 0.0f;
+        f1[i] = a.nread > 1 ? sigm(r1[i]) : 0.0f;
+        if (a.nread < 1) f0[i] = 0.0f;
     }
     device float* St = S + (ulong) t * a.R * a.d;
     float s0 = 0, s1 = 0;
@@ -86,15 +93,15 @@ kernel void k_ml5_wide(constant Ml5WideArgs& a [[buffer(0)]], device float* S [[
             m0 += f0[i] * v;
             m1 += f1[i] * v;
         }
-        x0[(ulong) t * a.d + j] = m0;
-        s0 += m0 * m0;
-        if (a.two) { x1[(ulong) t * a.d + j] = m1; s1 += m1 * m1; }
+        if (a.nread > 0) { x0[(ulong) t * a.d + j] = m0; s0 += m0 * m0; }
+        if (a.nread > 1) { x1[(ulong) t * a.d + j] = m1; s1 += m1 * m1; }
     }
+    if (a.nread < 1) return;
     const float q0 = rsqrt(tg_sum(s0, red, lane, sg, 8) / a.d + a.eps);
-    const float q1 = a.two ? rsqrt(tg_sum(s1, red, lane, sg, 8) / a.d + a.eps) : 0.0f;
+    const float q1 = a.nread > 1 ? rsqrt(tg_sum(s1, red, lane, sg, 8) / a.d + a.eps) : 0.0f;
     for (int j = (int) tid; j < a.d; j += 256) {   // each thread rescales the values it wrote
         x0[(ulong) t * a.d + j] *= q0 * w0[j];
-        if (a.two) x1[(ulong) t * a.d + j] *= q1 * w1[j];
+        if (a.nread > 1) x1[(ulong) t * a.d + j] *= q1 * w1[j];
     }
 }
 
@@ -265,6 +272,115 @@ kernel void k_ml5_mx_sel(constant Ml5MxArgs& a [[buffer(0)]], device const uchar
     }
     acc = simd_sum(acc);
     if (lane == 0) y[(ulong) p * a.R + r] = acc;
+}
+
+// ---- engine helpers ---------------------------------------------------------------------------------------------------
+
+static inline float bf(ushort h) { return as_type<float>(uint(h) << 16); }
+static inline ushort f2bf(float f) { uint u = as_type<uint>(f); u += 0x7FFFu + ((u >> 16) & 1u); return ushort(u >> 16); }
+// y[t][r] = W[r] . x[t] in f32 (the router and the output head, which vLLM computes in f32): W BF16 [R][K], T <= 8 rows
+// of x (stride xs), y with stride ys.  Threadgroup = 4 simdgroups, simdgroup = row r, lanes over K.
+kernel void k_ml5_mv_f32(constant Ml5MvArgs& a [[buffer(0)]], device const ushort* W [[buffer(1)]], device const float* x [[buffer(2)]],
+                         device float* y [[buffer(3)]], uint tg [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]],
+                         uint sg [[simdgroup_index_in_threadgroup]]) {
+    const int r = (int) tg * 4 + (int) sg;
+    if (r >= a.R) return;
+    device const ushort* w = W + (ulong) r * a.K;
+    float acc[ML5_MV_T];
+    for (int t = 0; t < ML5_MV_T; ++t) acc[t] = 0;
+    for (int c = (int) lane * 4; c < a.K; c += 128) {
+        const float4 wv = float4(bf(w[c]), bf(w[c + 1]), bf(w[c + 2]), bf(w[c + 3]));
+        for (int t = 0; t < a.T; ++t) {
+            device const float* xt = x + (ulong) t * a.xs + c;
+            acc[t] += dot(wv, float4(xt[0], xt[1], xt[2], xt[3]));
+        }
+    }
+    for (int t = 0; t < a.T; ++t) {
+        const float v = simd_sum(acc[t]);
+        if (lane == 0) y[(ulong) t * a.ys + r] = v;
+    }
+}
+
+// grid (w, T): dst[(pos0 + t) * w + i] = bf16(src[t * ss + i]) (the BF16 key and value caches)
+kernel void k_ml5_store_bf16(constant Ml5StoreArgs& a [[buffer(0)]], device ushort* dst [[buffer(1)]], device const float* src [[buffer(2)]],
+                             uint2 g [[thread_position_in_grid]]) {
+    if ((int) g.x >= a.w) return;
+    dst[(ulong) (a.pos0 + g.y) * a.w + g.x] = f2bf(src[(ulong) g.y * a.ss + g.x]);
+}
+
+// MXFP4 rows of the routed experts in the snapshot's shards (no copy): tab[e][4] = (shard << 48 | byte offset) of
+// expert e's w1 codes, w1 scales, w2 codes, w2 scales.  Pair p = (token t, slot j): y[p][r] = W_ids[p][r] . x[p / xdiv].
+// Threadgroup = 4 simdgroups, simdgroup = row r; a lane takes 8 values (4 bytes, read one by one: the shards' offsets
+// are not aligned) at a time.
+static inline device const uchar* shard_at(ulong v, device const uchar* s0, device const uchar* s1, device const uchar* s2,
+                                           device const uchar* s3) {
+    const uint s = (uint) (v >> 48);
+    device const uchar* b = s == 0 ? s0 : s == 1 ? s1 : s == 2 ? s2 : s3;
+    return b + (v & 0xFFFFFFFFFFFFul);
+}
+kernel void k_ml5_mx_tab(constant Ml5MxTabArgs& a [[buffer(0)]], device const uchar* s0 [[buffer(1)]], device const uchar* s1 [[buffer(2)]],
+                         device const uchar* s2 [[buffer(3)]], device const uchar* s3 [[buffer(4)]], device const ulong* tab [[buffer(5)]],
+                         device const int* ids [[buffer(6)]], device const float* x [[buffer(7)]], device float* y [[buffer(8)]],
+                         uint2 tg [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]],
+                         uint sg [[simdgroup_index_in_threadgroup]]) {
+    const int r = (int) tg.x * 4 + (int) sg, p = (int) tg.y;
+    if (r >= a.R) return;
+    const int ex = ids[p];
+    device const uchar* q = shard_at(tab[(ulong) ex * 4 + 2 * a.which], s0, s1, s2, s3) + (ulong) r * (ulong) (a.K / 2);
+    device const uchar* e = shard_at(tab[(ulong) ex * 4 + 2 * a.which + 1], s0, s1, s2, s3) + (ulong) r * (ulong) (a.K / 32);
+    device const float* xp = x + (ulong) (p / a.xdiv) * a.xs;
+    float acc = 0;
+    for (int c = (int) lane * 8; c < a.K; c += 256) {
+        float part = 0;
+        for (int i = 0; i < 4; ++i) {
+            const uint b = q[c / 2 + i];
+            part += ML5_E2M1[b & 15u] * xp[c + 2 * i] + ML5_E2M1[b >> 4] * xp[c + 2 * i + 1];
+        }
+        acc += part * e8m0(e[c / 32]);
+    }
+    acc = simd_sum(acc);
+    if (lane == 0) y[(ulong) p * a.ys + r] = acc;
+}
+
+// grid (L, T): out[t][i] = sum_j wt[t][j] Y[t * k + j][i] (the routed experts' weighted sum)
+kernel void k_ml5_wsum(constant Ml5SumArgs& a [[buffer(0)]], device const float* Y [[buffer(1)]], device const float* wt [[buffer(2)]],
+                       device float* out [[buffer(3)]], uint2 g [[thread_position_in_grid]]) {
+    if ((int) g.x >= a.L) return;
+    float s = 0;
+    for (int j = 0; j < a.k; ++j) s += wt[(ulong) g.y * a.k + j] * Y[((ulong) g.y * a.k + j) * a.L + g.x];
+    out[(ulong) g.y * a.L + g.x] = s;
+}
+// Threadgroup = one row of n values (256 threads), in place: x = x rsqrt(mean x^2 + eps) w (the latent norm)
+kernel void k_ml5_rmsnorm(constant Ml5SumArgs& a [[buffer(0)]], device float* x [[buffer(1)]], device const float* w [[buffer(2)]],
+                          constant float& eps [[buffer(3)]], uint t [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                          uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
+    threadgroup float red[32];
+    device float* xi = x + (ulong) t * a.n;
+    float ss = 0;
+    for (int k = (int) tid; k < a.n; k += 256) ss += xi[k] * xi[k];
+    const float r = rsqrt(tg_sum(ss, red, lane, sg, 8) / a.n + eps);
+    for (int k = (int) tid; k < a.n; k += 256) xi[k] = xi[k] * r * w[k];
+}
+kernel void k_ml5_add(constant Ml5SumArgs& a [[buffer(0)]], device float* y [[buffer(1)]], device const float* x [[buffer(2)]],
+                      uint i [[thread_position_in_grid]]) {
+    if ((int) i < a.n) y[i] += x[i];
+}
+
+// grid (keys, T): sc[t][j] = sum_h (w[t][h] scale) relu(iq[t][h] . IK[j]) for keys j <= n0 + t (the DSA indexer's scores,
+// fp8_mqa_logits in f32: ml5_ix_select)
+kernel void k_ml5_ix_scores(constant Ml5IxArgs& a [[buffer(0)]], device const float* iq [[buffer(1)]], device const float* w [[buffer(2)]],
+                            device const float* IK [[buffer(3)]], device float* sc [[buffer(4)]], uint2 g [[thread_position_in_grid]]) {
+    const int j = (int) g.x, t = (int) g.y;
+    if (j > a.n0 + t) return;
+    float tot = 0;
+    for (int h = 0; h < a.H; ++h) {
+        device const float* q = iq + ((ulong) t * a.H + h) * a.D;
+        device const float* k = IK + (ulong) j * a.D;
+        float dot = 0;
+        for (int d = 0; d < a.D; ++d) dot += q[d] * k[d];
+        if (dot > 0) tot += (w[(ulong) t * a.H + h] * a.scale) * dot;
+    }
+    sc[(ulong) t * a.ld + j] = tot;
 }
 
 // ---- MQA --------------------------------------------------------------------------------------------------------------
