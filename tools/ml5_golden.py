@@ -501,7 +501,7 @@ def main(a):
             nll = -lp[:-1].gather(1, torch.tensor(ids[1:])[:, None]).mean().item()
             print(f"{len(ids)} tokens: mean NLL {nll:.4f} nats, perplexity {math.exp(nll):.2f}")
     elif a[0] == "greedy":
-        model = ML5(a[1], mxfp8)
+        model = ML5(a[1], mxfp8, w8, kvb)
         for ids in lists:
             cache, out = {}, []
             lg = model.forward(ids, cache)[-1]

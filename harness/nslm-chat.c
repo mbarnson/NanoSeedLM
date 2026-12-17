@@ -74,9 +74,7 @@ int main(int argc, char** argv) {
     if (!model || !prompt || max_tokens < 1) return usage();
 
     char err[512] = "";
-    char tpath[2048];
-    snprintf(tpath, sizeof tpath, "%s/tokenizer.json", model);
-    Tok* tok = tok_open(tpath, err, sizeof err);
+    Tok* tok = tok_open_model(model, err, sizeof err);
     if (!tok) { fprintf(stderr, "tokenizer: %s\n", err); return 1; }
     ChatModel cm;
     if (cm_open(&cm, model, tok, err, sizeof err)) { fprintf(stderr, "%s\n", err); return 1; }
@@ -95,7 +93,7 @@ int main(int argc, char** argv) {
     int32_t* ids = NULL;
     for (;;) {
         ids = (int32_t*) realloc(ids, sizeof(int32_t) * (size_t) cap);
-        n = tok_encode(tok, text, 0, ids, cap);
+        n = tok_encode_chat(tok, text, 0, ids, cap);
         if (n < 0) { fprintf(stderr, "tokenizer: cannot encode the prompt\n"); return 1; }
         if (n <= cap) break;
         cap = n;

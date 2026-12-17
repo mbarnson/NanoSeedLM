@@ -987,3 +987,16 @@ Mistral's vLLM fork on one HF Jobs H200 agrees with our float32 golden on the to
 below the 99% of gate NA item 4. vLLM on Hopper serves the scaled projections with MXFP8 weights. With the same
 weights the golden agrees at 98.1%, and each of the 8 remaining differences is a near tie. Three runs cost about
 $0.80. Read [the result](results/2026-12-17-ml5-vllm-reference.md).
+
+## [2026-12-17] result | NemoChonk-Nano: the Metal engine and the prompt 2 near tie
+
+The Metal engine passes gate NE's mean-KL limit on the 4 prompts against the BF16-cache golden: 5.2e-5 over 421
+positions. Its only top-token change is a router near tie at layer 12, row 4: the reference selects expert 9 and the
+engine selects 276, with a float64 margin of 3.8e-7. The BF16 key and value cache explains most of prompt 0, 1 and 3
+drift, not that row. Read [the result](results/2026-12-17-ml5-metal-engine.md).
+
+## [2026-12-17] result | NemoChonk-Nano: the tekken tokenizer and the v15 chat template
+
+The C tokenizer matches mistral-common on 29 texts and 25,480 ids. The v15 template matches it on 14 cases, in text
+and token ids. `nslm-chat` and `nslm-serve` answer the real model. Read
+[the result](results/2026-12-17-ml5-tokenizer-and-v15-template.md).

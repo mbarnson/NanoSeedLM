@@ -13,6 +13,9 @@ The [releases](https://github.com/mbarnson/NanoSeedLM/releases) have built engin
 3. Answer two questions: the pack (Enter takes the recommended pack) and the model folder. To skip the questions, give
    them as arguments, for example `START-HERE.bat TCQ3-D4 D:\models` or `./start-here.sh TCQ4 ~/models`.
 
+`NemoChonk` is the Mistral NemoChonk-Nano-95B-A7B-Preview base checkpoint. It needs 128 GB of RAM and about 64 GB of
+disk. On a Mac it needs 128 GB of unified memory.
+
 The script checks the GPU, the driver, the RAM and the disk. It downloads the pack from Hugging Face and checks the
 SHA-256 of each file. It asks before a download of more than 1 GB. Then it runs one short chat, writes `run-PACK.bat`
 (or `run-PACK.sh`) and starts `nslm-serve` on port 8080. If the download stops, run the script again. It continues
@@ -65,7 +68,7 @@ build\bin\nslm-chat --model MODEL_DIR "Why do tide pools matter?"        # Windo
 
 | Option | Use |
 |---|---|
-| `--effort E` | The length of the reasoning: low, medium or high (K2), low, medium or xhigh (Qwen3.8-Flash-Next) |
+| `--effort E` | The length of the reasoning: low, medium or high (K2), low, medium or xhigh (Qwen3.8-Flash-Next), low, high or max (Mistral Large 5) |
 | `--no-think` | Qwen3.8-Flash-Next: no reasoning block |
 | `--temp`, `--seed` | Sampling |
 | `--prompt-file FILE` | A long prompt from a file |
@@ -91,8 +94,8 @@ curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -
 - **Template options** go in `chat_template_kwargs`:
   - `tool_presentation_format`: `markdown` or `json`.
   - `tool_call_format`: `xml`, `json` or `xml_typed`.
-- **Reasoning.** `reasoning_effort` is `low`, `medium` or `high`. The default is `high`. The model always thinks
-  first. The reasoning text is in `reasoning_content`.
+- **Reasoning.** `reasoning_effort` is `low`, `medium` or `high` for K2-Horizon and `low`, `high` or `max` for Mistral
+  Large 5. The default is `high`. The model always thinks first. The reasoning text is in `reasoning_content`.
 - **Reasoning budget.** `reasoning_budget_tokens` sets a limit on private reasoning in chat requests.
   - At the limit, the server forces the thinking-close token, and the model continues with the answer.
   - Missing or `0` sets no limit.

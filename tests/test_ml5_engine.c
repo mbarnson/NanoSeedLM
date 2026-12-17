@@ -1,6 +1,7 @@
 // tests/test_ml5_engine.c - the Mistral Large 5 GPU engine (engine/ml5_eng.h) against tools/ml5_golden.py (plan
 // nemochonk-nano, gate NE): the tiny model's 24 tokens in forwards of 4 rows (its indexer selects past 6 keys), a prompt
-// then single tokens, and with ML5_DIR and ML5_GOLDEN the real model's prompts (KL and top tokens).  Exit 77 without a GPU.
+// then single tokens, and with ML5_DIR and ML5_GOLDEN the real model's prompts (gate NE mean KL and top tokens, with
+// a top-token change allowed only at a reference near tie).  Exit 77 without a GPU.
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +11,8 @@
 #include "ml5_eng.h"
 
 static int fails = 0;
+static double all_kl = 0;
+static int all_rows = 0;
 #define CHECK(c, ...) do { if (!(c)) { ++fails; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static const StEntry* entry(const StFile* f, const char* name, const char* dtype) {
@@ -24,24 +27,41 @@ static double kl(const float* p, const float* q, int V) {   // KL(softmax p || s
     return k;
 }
 static int argmax(const float* l, int V) { int b = 0; for (int v = 1; v < V; ++v) if (l[v] > l[b]) b = v; return b; }
+static int near_tie(const float* l, int V) {   // the reference's top two logits are closer than gate NE's 0.01
+    float a = -INFINITY, b = -INFINITY;
+    for (int v = 0; v < V; ++v) { if (l[v] > a) { b = a; a = l[v]; } else if (l[v] > b) b = l[v]; }
+    return (double) a - (double) b < 0.01;
+}
 
-// logits of n rows against want: the largest difference, the largest KL, the rows with the same top token
-static void compare(const char* what, const float* got, const float* want, int n, int V, double tol_diff, double tol_kl) {
-    double worst = 0, kmax = 0;
-    int agree = 0;
+// logits of n rows against want: the largest difference, the KL, the rows with the same top token
+static void compare(const char* what, const float* got, const float* want, int n, int V, double tol_diff, double tol_kl,
+                    int mean_kl, int tie_ok) {
+    double worst = 0, kmax = 0, ksum = 0;
+    int agree = 0, allowed = 0;
     for (int t = 0; t < n; ++t) {
         for (int v = 0; v < V; ++v) worst = fmax(worst, fabs((double) got[(size_t) t * V + v] - want[(size_t) t * V + v]));
-        kmax = fmax(kmax, kl(want + (size_t) t * V, got + (size_t) t * V, V));
-        agree += argmax(got + (size_t) t * V, V) == argmax(want + (size_t) t * V, V);
+        const double kt = kl(want + (size_t) t * V, got + (size_t) t * V, V);
+        kmax = fmax(kmax, kt);
+        ksum += kt;
+        if (argmax(got + (size_t) t * V, V) == argmax(want + (size_t) t * V, V)) ++agree;
+        else if (tie_ok && near_tie(want + (size_t) t * V, V)) ++allowed;
     }
-    printf("%s: %d rows, largest logit difference %.3g, largest KL %.3g, top token %d of %d\n", what, n, worst, kmax, agree, n);
+    printf("%s: %d rows, largest logit difference %.3g, mean KL %.3g, largest KL %.3g, top token %d of %d\n", what, n, worst,
+           ksum / n, kmax, agree, n);
+    for (int t = 0; t < n; ++t) {   // only a top-token change needs a row line
+        const int ga = argmax(got + (size_t) t * V, V), wa = argmax(want + (size_t) t * V, V);
+        if (ga != wa) printf("  row %d: top got %d want %d, near tie %d, KL %.3g\n", t, ga, wa,
+                             near_tie(want + (size_t) t * V, V), kl(want + (size_t) t * V, got + (size_t) t * V, V));
+    }
     if (worst > tol_diff && tol_diff > 0)
         for (int t = 0; t < n; ++t) {   // the rows that differ locate a bug (a block, the indexer's rows past its top k)
             double w = 0;
             for (int v = 0; v < V; ++v) w = fmax(w, fabs((double) got[(size_t) t * V + v] - want[(size_t) t * V + v]));
             if (w > tol_diff) printf("  row %d: largest difference %.3g\n", t, w);
         }
-    CHECK((tol_diff <= 0 || worst <= tol_diff) && kmax <= tol_kl && agree == n, "%s differs", what);
+    const double k = mean_kl ? ksum / n : kmax;
+    if (mean_kl) { all_kl += ksum; all_rows += n; }
+    CHECK((tol_diff <= 0 || worst <= tol_diff) && k <= tol_kl && agree + allowed == n, "%s differs", what);
 }
 
 static void tiny(void) {
@@ -59,8 +79,8 @@ static void tiny(void) {
     float* lg = (float*) malloc(sizeof(float) * (size_t) n * V);
     CHECK(m5e_forward(e, ids, n, lg) == 0, "forward: %s", m5e_error(e));
     // the engine's KV cache is BF16: against the golden with BF16 keys and values tightly, against the f32 golden by KL
-    compare("tiny, forwards of 4 rows, against the BF16-cache golden", lg, (const float*) st_data(&g, ek), n, V, 1e-3, 1e-8);
-    compare("tiny, forwards of 4 rows, against the f32 golden", lg, want, n, V, 0, 1e-3);
+    compare("tiny, forwards of 4 rows, against the BF16-cache golden", lg, (const float*) st_data(&g, ek), n, V, 1e-3, 1e-8, 0, 0);
+    compare("tiny, forwards of 4 rows, against the f32 golden", lg, want, n, V, 0, 1e-3, 0, 0);
     m5e_reset(e);   // a prompt of 10, then one token at a time: the same logits
     float* one = (float*) malloc(sizeof(float) * (size_t) V);
     CHECK(m5e_forward(e, ids, 10, NULL) == 0, "prompt: %s", m5e_error(e));
@@ -98,7 +118,8 @@ static void real(const char* dir, const char* golden) {
         CHECK(m5e_forward(e, (const int32_t*) st_data(&g, ei), n, lg) == 0, "forward: %s", m5e_error(e));
         char what[64];
         snprintf(what, sizeof what, "real, prompt %d", p);
-        compare(what, lg, (const float*) st_data(&g, el), n, V, 0, 1e-3);
+        // gate NE: mean KL below 1e-3 on the prompts; a top-token change is allowed only at a near tie (gap < 0.01)
+        compare(what, lg, (const float*) st_data(&g, el), n, V, 0, 1e-3, 1, 1);
         free(lg);
     }
     st_close_file(&g);
@@ -110,6 +131,10 @@ int main(void) {
     const char *dir = getenv("ML5_DIR"), *golden = getenv("ML5_GOLDEN");
     if (dir && *dir && golden && *golden) real(dir, golden);
     else printf("ML5_DIR and ML5_GOLDEN not both set: the real model's checks skipped\n");
+    if (all_rows) {
+        printf("real, all prompts: %d rows, mean KL %.3g\n", all_rows, all_kl / all_rows);
+        CHECK(all_kl / all_rows < 1e-3, "gate NE mean KL");
+    }
     if (fails) { printf("%d failures\n", fails); return 1; }
     printf("test_ml5_engine: ok\n");
     return 0;

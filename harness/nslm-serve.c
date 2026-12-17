@@ -265,7 +265,7 @@ static char* chat_prompt(Json* req, const char** close_tag, const Json** tools_o
     effort = cm_effort(&g_cm, str_or(kw, "reasoning_effort", effort));
     const Json *th = json_get(kw, "enable_thinking"), *pt = json_get(kw, "preserve_thinking");
     Json* messages = json_get(req, "messages");
-    if (ct_normalize(messages, err, errlen)) return NULL;
+    if (g_cm.ml5 ? ct_normalize_mistral(messages, err, errlen) : ct_normalize(messages, err, errlen)) return NULL;
     const Json* tools = json_get(req, "tools");
     const Json* tc = jfield(req, "tool_choice", J_STR);
     if (tc && !strcmp(tc->s, "none")) tools = NULL;
@@ -907,7 +907,7 @@ static void handle_generate(Conn* c, const char* body, size_t body_len, bool cha
             g.reasoning_close = g.reasoning_closes[0] = g.reasoning_closes[1] = g.reasoning_closes[2] = -1;
             for (int i = 0; i < g_cm.ntags; ++i) {
                 int32_t id = -1;
-                if (tok_encode(g_tok, g_cm.tags[g_cm.ntags + i], 0, &id, 1) != 1) {
+                if (tok_encode_chat(g_tok, g_cm.tags[g_cm.ntags + i], 0, &id, 1) != 1) {
                     free(prompt); free(g.stops); json_free(req);
                     send_error(c, 400, "reasoning budget requires native thinking tokens"); return;
                 }
@@ -927,7 +927,7 @@ static void handle_generate(Conn* c, const char* body, size_t body_len, bool cha
     }
     const int cap_ids = (int) strlen(prompt) + 16;
     int32_t* ids = (int32_t*) malloc(sizeof(int32_t) * (size_t) cap_ids);
-    const int n = tok_encode(g_tok, prompt, 0, ids, cap_ids);
+    const int n = tok_encode_chat(g_tok, prompt, 0, ids, cap_ids);
     free(prompt);
     if (n < 1 || n >= g_ctx) {
         char m[160];
@@ -1138,7 +1138,7 @@ static void base_name(const char* path, char* out, size_t cap) {
 
 // The --max-seqs default: slots of --ctx tokens in half of the memory available beyond the weights (1 .. 16).
 static int default_max_seqs(const char* model, int kv_format) {
-    if (g_cm.qwen) return 1;   // the qwen4 engine holds one sequence
+    if (g_cm.qwen || g_cm.ml5) return 1;   // the qwen4 and Mistral Large 5 engines hold one sequence
     MovaCfg c;
     char err[256];
     if (mova_cfg_load(&c, model, err, sizeof err)) return 1;
@@ -1163,7 +1163,7 @@ int main(int argc, char** argv) {
     g_guard.api_key = opt(argc, argv, "--api-key", getenv("NSLM_API_KEY"));   // the variable keeps the key out of ps
     if (g_guard.api_key && !*g_guard.api_key) g_guard.api_key = NULL;
     g_guard.allow_origin = opt(argc, argv, "--allow-origin", NULL);
-    char err[512] = "", tpath[1100];
+    char err[512] = "";
     cm_open(&g_cm, model, NULL, err, sizeof err);   // the template's model (K2 without --model); stop tokens below
     if (opt(argc, argv, "--render", NULL)) return render_file(opt(argc, argv, "--render", NULL));
     const int port = atoi(opt(argc, argv, "--port", "8080"));
@@ -1198,8 +1198,7 @@ int main(int argc, char** argv) {
     o.max_seqs = g_max_seqs;
     o.kv_tokens = (int64_t) g_ctx * g_max_seqs;
 
-    snprintf(tpath, sizeof tpath, "%s/tokenizer.json", model);
-    g_tok = tok_open(tpath, err, sizeof err);
+    g_tok = tok_open_model(model, err, sizeof err);
     if (!g_tok) { fprintf(stderr, "tokenizer: %s\n", err); return 1; }
     if (cm_open(&g_cm, model, g_tok, err, sizeof err)) { fprintf(stderr, "tokenizer: %s\n", err); return 1; }
     const double t0 = now_s();
@@ -1220,7 +1219,7 @@ int main(int argc, char** argv) {
         Json* msgs = json_parse(hi, strlen(hi), NULL, 0);
         const CtOpts co = {NULL, NULL, NULL, 1, 0, 0};
         char* wp = cm_render(&g_cm, msgs, NULL, &co, err, sizeof err);
-        const int n = wp ? tok_encode(g_tok, wp, 0, w, 256) : -1;
+        const int n = wp ? tok_encode_chat(g_tok, wp, 0, w, 256) : -1;
         free(wp);
         json_free(msgs);
         int seqs[8];
