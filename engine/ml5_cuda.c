@@ -5,10 +5,12 @@
 #include "model_st.h"
 
 #include <limits.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct {
     const uint16_t* b;
@@ -27,6 +29,15 @@ typedef struct {
     float *bias, *lnorm;
     int layer;
 } Blk;
+
+enum { STAGE_THREADS = 4 };
+typedef struct {
+    M5Eng* e;
+    pthread_t thread;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int first, base, count, ready;   // count: 0 idle, -1 stop. ready: one past the last copied slot
+} StageWorker;
 
 struct M5Eng {
     Ml5Cfg c;
@@ -49,6 +60,8 @@ struct M5Eng {
     int32_t* jobs;
     uint8_t* stage;
     cudaEvent_t jobs_ready;
+    StageWorker workers[STAGE_THREADS - 1];
+    int nworkers;
 };
 
 static int fail(M5Eng* e, const char* fmt, ...) {
@@ -292,27 +305,105 @@ static int request_experts(M5Eng* e, int layer, int pairs) {
     return 0;
 }
 
+// Divide a batch of misses into stripes. The caller copies stripe zero and is the only
+// thread that calls CUDA. A helper publishes one ready slot at a time so DMA can start
+// before the other copies finish. The next batch starts only after all the uploads.
+static void copy_expert(M5Eng* e, int base, int at) {
+    const CachePool* p = &e->pool;
+    int unit = e->jobs[2 * (base + at) + 1];
+    uint8_t* dst = e->stage + at * p->unit_bytes;
+    for (int w = 0; w < 2; ++w) {
+        const NsTensor* t = e->experts[2 * unit + w];
+        for (int s = 0; s < 2; ++s) memcpy(dst + p->off[w][s], t->s[s].p, t->s[s].len);
+    }
+}
+
+static void* stage_worker(void* arg) {
+    StageWorker* w = arg;
+    pthread_mutex_lock(&w->mu);
+    for (;;) {
+        while (!w->count) pthread_cond_wait(&w->cv, &w->mu);
+        if (w->count < 0) break;
+        const int base = w->base, count = w->count;
+        for (int at = w->first; at < count; at += w->e->nworkers + 1) {
+            pthread_mutex_unlock(&w->mu);
+            copy_expert(w->e, base, at);
+            pthread_mutex_lock(&w->mu);
+            w->ready = at + 1;
+            pthread_cond_signal(&w->cv);
+        }
+        w->count = 0;
+    }
+    pthread_mutex_unlock(&w->mu);
+    return NULL;
+}
+
+static void stage_start(M5Eng* e, int threads) {
+    for (int i = 1; i < threads; ++i) {
+        StageWorker* w = &e->workers[i - 1];
+        w->e = e;
+        w->first = i;
+        if (pthread_mutex_init(&w->mu, NULL)) break;
+        if (pthread_cond_init(&w->cv, NULL)) { pthread_mutex_destroy(&w->mu); break; }
+        if (pthread_create(&w->thread, NULL, stage_worker, w)) {
+            pthread_cond_destroy(&w->cv);
+            pthread_mutex_destroy(&w->mu);
+            break;
+        }
+        ++e->nworkers;
+    }
+    if (e->nworkers + 1 < threads && getenv("ML5_STAGE_THREADS"))
+        fail(e, "cannot start %d ML5 staging threads", threads);
+}
+
+static void stage_dispatch(StageWorker* w, int base, int count) {
+    pthread_mutex_lock(&w->mu);
+    w->base = base;
+    w->count = count;
+    w->ready = 0;
+    pthread_cond_signal(&w->cv);
+    pthread_mutex_unlock(&w->mu);
+}
+
+static void stage_wait(StageWorker* w, int at) {
+    pthread_mutex_lock(&w->mu);
+    while (w->ready <= at) pthread_cond_wait(&w->cv, &w->mu);
+    pthread_mutex_unlock(&w->mu);
+}
+
 static int upload_experts(M5Eng* e) {
     CachePool* p = &e->pool;
     // This event also covers the previous block's reads of the pinned staging area.
     if (gpu(e, cudaEventSynchronize(e->jobs_ready), "read cache jobs")) return -1;
-    for (int j = 0; j < e->jobs[0]; ++j) {
-        int unit = e->jobs[2 * j + 1], slot = e->jobs[2 * j + 2];
-        int at = j % e->nstage;
-        if (j && !at && gpu(e, cudaStreamSynchronize(0), "refill expert staging area")) return -1;
-        uint8_t* dst = e->stage + at * p->unit_bytes;
-        for (int w = 0; w < 2; ++w) {
-            const NsTensor* t = e->experts[2 * unit + w];
-            for (int s = 0; s < 2; ++s) memcpy(dst + p->off[w][s], t->s[s].p, t->s[s].len);
+    const int total = e->jobs[0];
+    for (int base = 0; base < total; base += e->nstage) {
+        if (base && gpu(e, cudaStreamSynchronize(0), "refill expert staging area")) return -1;
+        int n = total - base < e->nstage ? total - base : e->nstage;
+        for (int i = 1; i < n && i <= e->nworkers; ++i) stage_dispatch(&e->workers[i - 1], base, n);
+        for (int at = 0; at < n; ++at) {
+            int i = at % (e->nworkers + 1);
+            if (i) stage_wait(&e->workers[i - 1], at);
+            else copy_expert(e, base, at);
+            // Drain all helpers even on a failed enqueue. Reset may reuse the job list.
+            if (e->err[0]) continue;
+            int slot = e->jobs[2 * (base + at) + 2];
+            gpu(e, cudaMemcpyAsync(p->vram + slot * p->unit_bytes, e->stage + at * p->unit_bytes,
+                                   p->unit_bytes, cudaMemcpyHostToDevice, 0), "load MXFP4 expert");
         }
-        if (gpu(e, cudaMemcpyAsync(p->vram + slot * p->unit_bytes, dst, p->unit_bytes, cudaMemcpyHostToDevice, 0),
-                "load MXFP4 expert")) return -1;
+        if (e->err[0]) return -1;
     }
     return 0;
 }
 
 void m5e_close(M5Eng* e) {
     if (!e) return;
+    for (int i = 0; i < e->nworkers; ++i) {
+        StageWorker* w = &e->workers[i];
+        stage_dispatch(w, 0, -1);
+        pthread_join(w->thread, NULL);
+        pthread_cond_destroy(&w->cv);
+        pthread_mutex_destroy(&w->mu);
+    }
     if (e->nalloc) cudaStreamSynchronize(0);
     if (e->jobs_ready) cudaEventDestroy(e->jobs_ready);
     for (size_t i = 0; i < e->nalloc; ++i) cudaFree(e->alloc[i]);
@@ -349,6 +440,14 @@ void m5e_reset(M5Eng* e) {
 }
 
 M5Eng* m5e_open(const char* model_dir, const M5EOpts* o, char* err, int errlen) {
+    const char* setting = getenv("ML5_STAGE_THREADS");
+    if (setting && (setting[0] < '1' || setting[0] > '0' + STAGE_THREADS || setting[1])) {
+        snprintf(err, errlen, "ML5_STAGE_THREADS must be 1 to %d", STAGE_THREADS);
+        return NULL;
+    }
+    const long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+    int threads = cpus >= STAGE_THREADS ? STAGE_THREADS : cpus > 1 ? (int) cpus : 1;
+    if (setting) threads = setting[0] - '0';
     M5Eng* e = calloc(1, sizeof *e);
     if (!e) { snprintf(err, errlen, "out of host memory"); return NULL; }
     if (ml5_cfg_load(&e->c, model_dir, err, errlen) || ns_open(&e->nm, model_dir, err, errlen)) { free(e); return NULL; }
@@ -392,6 +491,7 @@ M5Eng* m5e_open(const char* model_dir, const M5EOpts* o, char* err, int errlen) 
         e->IKr = F((size_t) Rw * c->ix_dim); e->SC = F((size_t) Rw * e->max_pos); e->sel = dbuf(e, NULL, 4 * (size_t) Rw * c->ix_topk);
     }
     build_cache(e);
+    if (e->layers && !e->err[0]) stage_start(e, threads);
     if (!e->err[0]) m5e_reset(e);
     if (e->err[0]) { snprintf(err, errlen, "%s", e->err); m5e_close(e); return NULL; }
     return e;
