@@ -70,6 +70,8 @@ Work that is not done yet, with its gates and hypotheses.
 
 Dated measurements. Each page gives the result, its status, the setup and the data.
 
+- [2026-12-17 NemoChonk-Nano CUDA expert staging](results/2026-12-17-ml5-cuda-staging.md)
+  compares one and four CPU threads for the first pass and an immediate repeat on the RTX 4080.
 - [2026-12-17: NemoChonk-Nano, the Metal engine and the prompt 2 near tie](results/2026-12-17-ml5-metal-engine.md):
   mean KL 5.2e-5 over 421 positions, same greedy text on 2 prompts, and a router near tie at layer 12.
 - [2026-12-17: NemoChonk-Nano, the tekken tokenizer and the v15 chat template](results/2026-12-17-ml5-tokenizer-and-v15-template.md):

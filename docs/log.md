@@ -1000,3 +1000,8 @@ drift, not that row. Read [the result](results/2026-12-17-ml5-metal-engine.md).
 The C tokenizer matches mistral-common on 29 texts and 25,480 ids. The v15 template matches it on 14 cases, in text
 and token ids. `nslm-chat` and `nslm-serve` answer the real model. Read
 [the result](results/2026-12-17-ml5-tokenizer-and-v15-template.md).
+
+## [2026-12-17] result | NemoChonk-Nano CUDA expert staging
+
+At `04da97a`, four CPU threads reduced first-pass prefill time by 55% and increased decode speed by 23% on the RTX 4080.
+Repeat decode speed changed by less than 1%. All logits matched. Read [the measurement](results/2026-12-17-ml5-cuda-staging.md).

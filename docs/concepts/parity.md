@@ -34,6 +34,7 @@ same results as the engine.
 | CUDA prompt GEMMs round seed weights to BF16 | The tensor cores take BF16 | No change in KLD or NLL. `NSLM_SEED_GEMM_F32=1` keeps f32 |
 | CUDA keeps experts in host memory and caches them in VRAM | A discrete GPU has less memory than the model | No change in results. Speed depends on the cache hit rate |
 | CUDA keeps the KV cache in VRAM and in pinned host memory | The same | No change in results |
+| ML5 CUDA stages expert misses with up to four CPU threads | The host can prepare separate experts in parallel | [Faster first pass](../results/2026-12-17-ml5-cuda-staging.md) with higher CPU use |
 | Metal pages the KV cache (macOS 26.4 or later) | Unified memory allows sparse buffers | Less memory for short conversations |
 | `NSLM_BATCH_GEMM` (Metal, experimental) | Faster decode at large batches | Gives up bit-for-bit equality between batch sizes |
 
@@ -66,6 +67,7 @@ same results as the engine.
 | Fused kernel for MLA prompts | `k_mla_prefill` | `k_mla_prefill` | `_MLA_PREFILL` |
 | Paged KV cache | Yes (macOS 26.4 or later) | No | No |
 | OpenAI-compatible server | `nslm-serve` | `nslm-serve` | oMLX |
+| ML5 MXFP4 expert staging | Reads mapped weights directly | `ML5_STAGE_THREADS` from 1 to 4 | Outside this engine |
 | Seed search | Yes | Yes | No |
 | Seed search of other block sizes (C = 12 and 16, `searchc.cu`) | No | Yes | No |
 | Trellis encoder (`nslm_tq_gpu_encode`, `test_trellis_gpu`: the C encoder's words) | Yes (`trellis.metal`) | Yes (`trellis.cu`) | No |
