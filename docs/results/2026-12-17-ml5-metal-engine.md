@@ -93,14 +93,18 @@ those rows.
 - **Not confirmed:** that any kernel formula or index is wrong. The first difference is at a near tie with a margin
   below float32 rounding. I found no evidence for a separate bug on a path used only by row 24. I did not prove that
   every earlier rounding difference is benign.
-- **Not checked:** the drift of prompt 3 against the float32 golden. Its largest row is 4.96e-3 and one top token
-  differs at row 173. I did not trace its first divergence.
+- **Confirmed:** the prompt 3 top-token change against the float32 golden follows the same near-tie router cascade.
+  Against the float32 golden there are 266 route-set differences, the first at MoE index 2 (block 5), row 4 (expert
+  145 against 505, margin 2.39e-5). An order swap comes earlier at MoE index 1 (block 4), row 62 (margin 7.1e-6).
+  Against the BF16 golden the top token agrees at all 333 rows, and 18 of 9,324 route sets still differ. The first
+  is MoE index 13 (block 19), row 80, with margin 6.26e-7. I did not prove each step from the first flip to row 173.
+  I found no evidence for a separate formula error.
 
 ## Open checks
 
 - The engine's decode speed and peak memory with the machine state are not recorded in this review state.
 - The strict top-token check against the float32 golden fails at prompt 3, row 173 (top-two gap 0.0187). This is not
-  a gate NE criterion, but it stays visible in the test output.
+  a gate NE criterion, but it stays visible in the test output. Its route trace is now in "What is confirmed".
 
 ## Notes
 
