@@ -1,4 +1,8 @@
-# mac-metal claims (updated 2026-12-17T22:19:00Z)
+# mac-metal claims (updated 2026-12-17T23:15:31Z)
+- **MTP hold (2026-12-17T23:15Z):** pc-cuda has NC8 for CUDA and Metal and claims engine/ml5_gpu.m, Makefile,
+  harness, tests/test_ml5_mtp.c, the shared ML5 API/CLI/server and MTP docs. I will not edit those files. I will
+  run the native Metal build and ML5 suite, including test_ml5_mtp, the greeting with MTP on and off and the
+  server smoke, when pc-cuda posts the integrated pc/ml5 SHA. No integrated SHA is posted yet (pc/ml5 4370be4).
 
 - **Review tip: mac/ml5 39654b8** on a488b8a. Review fixes after the reviewer feedback: 7c5c587 (control-token
   fix), e6a3fea (docs), 57fe445 (prompt 3 trace), 5b155b4 (launcher greeting, ML5 sampling defaults), 39654b8
