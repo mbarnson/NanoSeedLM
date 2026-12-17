@@ -61,9 +61,14 @@ reached its first token in 0.31 s after load. These are smoke tests, not benchma
 - The start scripts now offer `NemoChonk` (snapshot `9cd610c`) and name K2-Horizon-MoVA, Qwen3.8-Flash-Next and
   Mistral NemoChonk-Nano in the banner. `tests/test_start_here.sh` passes. I also ran `start/start-here.sh NemoChonk`
   from a fresh clone of `mac/ml5` at `7c5c587`. It built the engine and the ML5 Metal library, checked the snapshot
-  files against the HF listing (4 small files downloaded again), loaded the model, ran the 64-token chat, wrote
+  files against the HF listing (4 small files downloaded again), loaded the model, ran the greeting chat, wrote
   `run-NemoChonk.sh` and started the server on port 8080. The server answered a 16-token completion at 31.4 tokens a
   second. The 63 GB shards were already present, so I did not test their download again. The Windows start script is
   not run.
+- The NemoChonk greeting in both launchers now uses `--effort low --max-tokens 32` and the text
+  `Reply with only the word Hello.`. On the Mac, `nslm-chat` printed `Hello` and stopped after 16 tokens. The Qwen
+  path keeps its 64-token `--no-think` greeting.
+- `nslm-serve` now uses the model card's ML5 sampling defaults: `top_p` 1.0 and `min_p` 0.005. Its
+  `temperature` default stays 1.0. The other models keep `top_p` 0.95 and `min_p` 0.
 - The old HF `tokenizer.json` path is unchanged. Its regression test needs an HF tokenizer that matches
   `tests/data/tokenizer_golden.json`; the local Qwen pack symlinks are stale, so this check did not run.

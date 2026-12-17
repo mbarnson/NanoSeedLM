@@ -297,7 +297,11 @@ fi
 
 echo
 echo "The pack is ready. One short chat:"
-"$bin/nslm-chat" --model "$dir" --no-think --max-tokens 64 "Say hello in one short sentence." || fail "nslm-chat failed. See the message above."
+if [ "$pick" = NemoChonk ]; then
+    "$bin/nslm-chat" --model "$dir" --effort low --max-tokens 32 "Reply with only the word Hello." || fail "nslm-chat failed. See the message above."
+else
+    "$bin/nslm-chat" --model "$dir" --no-think --max-tokens 64 "Say hello in one short sentence." || fail "nslm-chat failed. See the message above."
+fi
 run=$here/run-$pick.sh
 cat >"$run" <<EOF
 #!/bin/sh

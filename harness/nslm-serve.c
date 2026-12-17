@@ -870,12 +870,12 @@ static void handle_generate(Conn* c, const char* body, size_t body_len, bool cha
     const Json* v = jfield(req, "temperature", J_NUM);
     g.temperature = v ? jnumber(v) : 1.0;
     v = jfield(req, "top_p", J_NUM);
-    g.top_p = v ? jnumber(v) : 0.95;
+    g.top_p = v ? jnumber(v) : (g_cm.ml5 ? 1.0 : 0.95);   // ML5: the model card's top_p 1 and min_p 0.005
     if (g.top_p <= 0 || g.top_p > 1) g.top_p = 1;
     v = jfield(req, "top_k", J_NUM);
     g.top_k = v ? (int) jclamp(v, 0, INT32_MAX) : g_cm.top_k;
     v = jfield(req, "min_p", J_NUM);
-    g.min_p = v ? jnumber(v) : 0;
+    g.min_p = v ? jnumber(v) : (g_cm.ml5 ? 0.005 : 0);
     v = jfield(req, "seed", J_NUM);
     g.rng = !v ? plat_random_u64() : v->t == J_INT ? (uint64_t) v->i : (uint64_t) jclamp(v, INT64_MIN, INT64_MAX);
     if (g.max_tokens < 1) { json_free(req); send_error(c, 400, "max_tokens must be >= 1"); return; }

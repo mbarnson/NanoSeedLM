@@ -273,7 +273,11 @@ $pline = 'rem the pack''s own 8-bit PLE table (set Q4E_PLE_GGUF=FILE reads anoth
 if ($pick -eq 'NemoChonk') { $pline = 'rem Mistral NemoChonk-Nano 95B at base weights: MXFP4 routed experts, BF16 for the rest' }
 
 Write-Host "`nThe pack is ready. One short chat:"
-& build\bin\nslm-chat.exe --model $dir --no-think --max-tokens 64 "Say hello in one short sentence."
+if ($pick -eq 'NemoChonk') {
+    & build\bin\nslm-chat.exe --model $dir --effort low --max-tokens 32 "Reply with only the word Hello."
+} else {
+    & build\bin\nslm-chat.exe --model $dir --no-think --max-tokens 64 "Say hello in one short sentence."
+}
 if ($LASTEXITCODE) { Fail "nslm-chat failed. See the message above." }
 $run = Join-Path $here "run-$pick.bat"
 Set-Content -Encoding ascii $run @(
