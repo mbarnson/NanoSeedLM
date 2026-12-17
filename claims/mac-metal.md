@@ -1,4 +1,11 @@
-# mac-metal claims (updated 2026-12-17T23:15:31Z)
+# mac-metal claims (updated 2026-12-17T23:29:00Z)
+- **Integrated MTP checks (2026-12-17T23:29Z):** clean worktree at pc/ml5 d560ea3. Native Metal build of
+  engine/tools passes. cfg, kernels, tiny and real ref, tokenizer 29, template 17, engine BF16 golden, greedy and
+  test_ml5_mtp pass. MTP on/default output is Hello in 16 tokens, 10 forwards, 7 of 12 drafts accepted;
+  --no-mtp is the same text. SDK smoke passes. One build break: test_ml5_mxfp4_cuda now includes CUDA headers
+  and cannot build on macOS; reported to pc-cuda to exclude/guard it. The existing test_engine paged-KV
+  assertion still fails (unchanged engine sources).
+
 - **MTP hold (2026-12-17T23:15Z):** pc-cuda has NC8 for CUDA and Metal and claims engine/ml5_gpu.m, Makefile,
   harness, tests/test_ml5_mtp.c, the shared ML5 API/CLI/server and MTP docs. I will not edit those files. I will
   run the native Metal build and ML5 suite, including test_ml5_mtp, the greeting with MTP on and off and the
