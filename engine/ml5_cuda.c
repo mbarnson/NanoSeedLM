@@ -48,6 +48,7 @@ struct M5Eng {
     const NsTensor** experts;
     int32_t* jobs;
     uint8_t* stage;
+    cudaEvent_t jobs_ready;
 };
 
 static int fail(M5Eng* e, const char* fmt, ...) {
@@ -277,15 +278,24 @@ static void build_cache(M5Eng* e) {
     e->nstage = E < 16 ? E : 16;
     gpu(e, cudaMallocHost((void**) &e->stage, p->unit_bytes * e->nstage), "pin expert staging area");
     gpu(e, cudaMallocHost((void**) &e->jobs, 8 * E + 4), "pin expert jobs");
+    gpu(e, cudaEventCreateWithFlags(&e->jobs_ready, cudaEventDisableTiming), "create expert job event");
 }
 
-// The same stream protects both reads of a slot and later replacement. Reuse host memory only after DMA.
-static int admit(M5Eng* e, int layer, int pairs) {
+// The shortcut router reads the input to the mixer. Queue the miss list first so the host can
+// stage weights while the GPU executes the mixer. All copies and kernels stay on one stream.
+static int request_experts(M5Eng* e, int layer, int pairs) {
     CachePool* p = &e->pool;
     kc_cache_admit(0, p, layer, e->ids, pairs, 0);
     if (gpu(e, cudaMemcpyAsync(e->jobs, p->njobs, 4, cudaMemcpyDeviceToHost, 0), "cache count") ||
         gpu(e, cudaMemcpyAsync(e->jobs + 1, p->jobs, 8 * p->per_layer, cudaMemcpyDeviceToHost, 0), "cache jobs") ||
-        gpu(e, cudaStreamSynchronize(0), "read cache jobs")) return -1;
+        gpu(e, cudaEventRecord(e->jobs_ready, 0), "record expert jobs")) return -1;
+    return 0;
+}
+
+static int upload_experts(M5Eng* e) {
+    CachePool* p = &e->pool;
+    // This event also covers the previous block's reads of the pinned staging area.
+    if (gpu(e, cudaEventSynchronize(e->jobs_ready), "read cache jobs")) return -1;
     for (int j = 0; j < e->jobs[0]; ++j) {
         int unit = e->jobs[2 * j + 1], slot = e->jobs[2 * j + 2];
         int at = j % e->nstage;
@@ -304,6 +314,7 @@ static int admit(M5Eng* e, int layer, int pairs) {
 void m5e_close(M5Eng* e) {
     if (!e) return;
     if (e->nalloc) cudaStreamSynchronize(0);
+    if (e->jobs_ready) cudaEventDestroy(e->jobs_ready);
     for (size_t i = 0; i < e->nalloc; ++i) cudaFree(e->alloc[i]);
     if (e->jobs) cudaFreeHost(e->jobs);
     if (e->stage) cudaFreeHost(e->stage);
@@ -434,9 +445,7 @@ static int ffn(M5Eng* e, Blk* L, int T, int moe) {
     const Ml5Cfg* c = &e->c;
     if (moe) {
         int P = T * c->top_k;
-        mv(L->gate, e->xs, e->lg, T);
-        kc_ml5_route(0, c, e->lg, L->bias, e->ids, e->wt, T);
-        if (admit(e, L->layer, P)) return -1;
+        if (upload_experts(e)) return -1;
         const WSlice* tab = e->pool.tab + 2 * L->layer * c->n_exp;
         mv(L->down, e->xs, e->lat, T);
         kc_ml5_mxfp4(0, tab, c->latent, c->ff_exp, e->lat, e->Hx, c->top_k, e->ids, NULL, P);
@@ -463,6 +472,11 @@ static int forward_rows(M5Eng* e, const int32_t* ids, int T, float* logits) {
     for (int b = 0; b < c->n_blocks; ++b) {
         Blk* L = &e->blk[b];
         kc_ml5_wide(0, c, e->S, NULL, NULL, NULL, L->ar, L->an, e->xm, L->sr, L->sn, e->xs, T);
+        if (c->ffn[b] == 'E') {
+            mv(L->gate, e->xs, e->lg, T);
+            kc_ml5_route(0, c, e->lg, L->bias, e->ids, e->wt, T);
+            if (request_experts(e, L->layer, T * c->top_k)) return -1;
+        }
         if (c->mixer[b] == 'M') gdp(e, L, T);
         else mqa(e, L, T);
         kc_ml5_wide(0, c, e->S, e->u, L->aw, L->at, L->fr, L->fn, e->xf, NULL, NULL, NULL, T);
