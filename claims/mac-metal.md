@@ -33,6 +33,10 @@
   top_p 0.95 and min_p 0.
 - **Branch:** mac/ml5 (only I push it). pc-cuda merges the tip into pc/ml5 for the CUDA side. I did not run macOS
   checks on pc/ml5 4370be4; please merge 39654b8 first.
+- **MTP build fix verified (2026-12-17T23:47Z):** pc/ml5 16bced0 builds and runs test_ml5_mxfp4_cuda on
+  macOS (7.1e-8 to 1.5e-7 relative error); the suite builds again and make test stops only at the known
+  test_engine MLA KV-page assertion. Taking engine/ml5_gpu.m and engine/kernels_ml5.metal for prefill
+  experiments from 16bced0.
 - **Metal perf leads (2026-12-17T23:30Z, from code reading, not measured):** `mv()` reads each dense
   matrix once per 8-row group (`ML5_MV_T=8`, chunks of 64); `k_ml5_mx_tab` reads an expert per token-expert
   pair, though prompt-3 64-row chunks average 157 distinct experts for 640 pairs (4.08x redundancy); M5E_ROWS=64
