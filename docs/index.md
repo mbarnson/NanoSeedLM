@@ -71,7 +71,7 @@ Work that is not done yet, with its gates and hypotheses.
 Dated measurements. Each page gives the result, its status, the setup and the data.
 
 - [2026-12-17: NemoChonk-Nano, the Metal engine and the prompt 2 near tie](results/2026-12-17-ml5-metal-engine.md):
-  mean KL 5.2e-5 over 421 positions, 420 of 421 top tokens, and a router near tie at layer 12.
+  mean KL 5.2e-5 over 421 positions, same greedy text on 2 prompts, and a router near tie at layer 12.
 - [2026-12-17: NemoChonk-Nano, the tekken tokenizer and the v15 chat template](results/2026-12-17-ml5-tokenizer-and-v15-template.md):
   the tokenizer and template match mistral-common, and `nslm-chat` and `nslm-serve` answer the real model.
 - [2026-12-17: NemoChonk-Nano, Mistral's vLLM fork against our golden](results/2026-12-17-ml5-vllm-reference.md): the

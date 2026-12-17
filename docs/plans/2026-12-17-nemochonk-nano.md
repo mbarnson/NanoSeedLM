@@ -10,7 +10,8 @@ pre-registered (item 4: Mistral's vLLM fork agrees on the top token at 96.4%, an
 each remaining difference is a near tie, read [the vLLM reference](../results/2026-12-17-ml5-vllm-reference.md)).
 Gate NB passes. Read [the golden and the C reference](../results/2026-12-17-ml5-golden-and-reference.md). NC5: the
 Metal engine runs the real model. Gate NE's mean-KL limit passes on the BF16-cache golden (5.2e-5 over 421
-positions); the remaining top-token change is a router near tie. Read
+positions) and its 2-prompt greedy check passes (59 of 59 and 128 of 128 tokens); the remaining top-token change is a
+router near tie. Read
 [the Metal engine result](../results/2026-12-17-ml5-metal-engine.md). NC3 and NC6 are in review on `mac/ml5`: the
 tekken tokenizer and v15 template tests pass, and nslm-chat and nslm-serve answer the real model. NC9 has a CUDA
 engine on `pc/ml5`. Nothing is merged.
@@ -84,7 +85,7 @@ serves them in BF16. We use BF16, the more exact form.
 | NC2 | Done. C: the `params.json` reader (`nslm/ml5_cfg.h`), MXFP4 tensors in `nslm/model_st.h`, the operations (`nslm/ml5_ops.h`), the CPU forward (`nslm/ml5_ref.h`), `test_ml5_ref` | NB |
 | NC3 | In review on `mac/ml5`: a `tekken.json` reader in `harness/tokenizer.c`, with golden IDs from mistral-common | NC |
 | NC4 | Started: the contract in `tests/kernel_backend.h`. Metal kernels with C references in `test_ml5_kernels`: MXFP4 mat-vec and GEMM, GDP steps, the gated norm, the residual read and write, MQA, clamped ReLU², the router | ND |
-| NC5 | `engine/ml5_gpu.m`, `nslm-ml5-gen`. `engine/engine.c` picks ML5 when the folder has a `params.json` with `gdp` | NE: mean KL passes; greedy check open |
+| NC5 | `engine/ml5_gpu.m`, `nslm-ml5-gen`. `engine/engine.c` picks ML5 when the folder has a `params.json` with `gdp` | NE: mean KL and 2-prompt greedy check pass |
 | NC6 | In review on `mac/ml5`: the v15 chat format, reasoning effort, `[THINK]` spans, tool calls, `nslm-chat` and `nslm-serve` | NF |
 | NC7 | The DSA indexer, for prompts longer than 2048 tokens | NG |
 | NC8 | MTP drafts | NH |
