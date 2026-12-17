@@ -5,7 +5,9 @@
 Hugging Face snapshot, with the weights as Mistral ships them: MXFP4 routed experts, BF16 for the rest. The first
 version is text only. Seeds and trellis codes come later (Matt, 2026-12-17). The CUDA engine follows at parity.
 
-**Status.** Draft. NC1 started.
+**Status.** NC1 and NC2 done: gate NA items 1 and 2 pass, item 3 fails, item 4 waits for Matt. Gate NB passes. Read
+[the golden and the C reference](../results/2026-12-17-ml5-golden-and-reference.md). NC4 started: the kernel contract
+(`kt_ml5_*`, `MF_MXFP4`) is on `mac/ml5`, and pc-cuda can write the CUDA kernels against it.
 
 ## Why
 
@@ -72,10 +74,10 @@ serves them in BF16. We use BF16, the more exact form.
 
 | Step | Work | Gate |
 |---|---|---|
-| NC1 | `tools/ml5_golden.py`: a float32 torch forward from the fork's code. A tiny random model in the snapshot's format (`tests/data/ml5_tiny`) with its logits. Logits of the real model for 4 prompts | NA |
-| NC2 | C: the `params.json` reader (`nslm/ml5_cfg.h`), MXFP4 tensors in `nslm/model_st.h`, the operations (`nslm/ml5_ops.h`), the CPU forward (`nslm/ml5_ref.h`), `test_ml5_ref` | NB |
+| NC1 | Done. `tools/ml5_golden.py`: a float32 torch forward from the fork's code. A tiny random model in the snapshot's format (`tests/data/ml5_tiny`) with its logits. Logits of the real model for 4 prompts | NA |
+| NC2 | Done. C: the `params.json` reader (`nslm/ml5_cfg.h`), MXFP4 tensors in `nslm/model_st.h`, the operations (`nslm/ml5_ops.h`), the CPU forward (`nslm/ml5_ref.h`), `test_ml5_ref` | NB |
 | NC3 | A `tekken.json` reader in `harness/tokenizer.c`. Golden IDs from mistral-common | NC |
-| NC4 | Metal kernels with C references in `test_ml5_kernels`: MXFP4 mat-vec and GEMM, GDP steps, the gated norm, the residual read and write, MQA, clamped ReLU², the router | ND |
+| NC4 | Started: the contract in `tests/kernel_backend.h`. Metal kernels with C references in `test_ml5_kernels`: MXFP4 mat-vec and GEMM, GDP steps, the gated norm, the residual read and write, MQA, clamped ReLU², the router | ND |
 | NC5 | `engine/ml5_gpu.m`, `nslm-ml5-gen`. `engine/engine.c` picks ML5 when the folder has a `params.json` with `gdp` | NE |
 | NC6 | The v15 chat format: reasoning effort, `[THINK]` spans, tool calls. `nslm-chat` and `nslm-serve` | NF |
 | NC7 | The DSA indexer, for prompts longer than 2048 tokens | NG |

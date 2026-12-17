@@ -70,6 +70,8 @@ Work that is not done yet, with its gates and hypotheses.
 
 Dated measurements. Each page gives the result, its status, the setup and the data.
 
+- [2026-12-17: NemoChonk-Nano, the golden and the C reference](results/2026-12-17-ml5-golden-and-reference.md): the torch
+  golden has an NLL of 1.34 nats on English, and the C reference matches it to a KL below 1e-9.
 - [2026-11-06: MTP drafts in nslm-serve, with sampling](plans/2026-11-06-serve-drafts.md): draft. Speculative sampling with
   the MTP head's drafts, so the server drafts at any temperature with its sampler's distribution.
 - [2026-11-06: An nslm-serve that a stranger cannot use](plans/2026-11-06-server-hardening.md): done for v0.1.1. An API key

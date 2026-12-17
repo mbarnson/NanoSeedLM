@@ -973,3 +973,10 @@ TCQ3 `603685c`). The Metal engine and mlx-vlm give the same text, CUDA gives the
 Mistral released NemoChonk-Nano-95B-A7B-Preview. Its only runtime is a vLLM fork for H100 and Blackwell. The plan runs
 it in the Metal engine with the weights as shipped (MXFP4 experts, BF16 for the rest), then in the CUDA engine. A
 float32 torch golden from the fork's code checks the C reference. Read [the plan](plans/2026-12-17-nemochonk-nano.md).
+
+## [2026-12-17] result | NemoChonk-Nano: the golden and the C reference
+
+The float32 torch golden of the vLLM fork's code has an NLL of 1.34 nats per token on an English text, and its greedy
+answers are correct. The C reference matches it to a KL below 1e-9 at 421 positions (`c35236f`). MXFP8 emulation keeps
+the top token at 93.1%, below the 95% of gate NA, with the same NLL, so the engines use BF16. Read
+[the result](results/2026-12-17-ml5-golden-and-reference.md).
