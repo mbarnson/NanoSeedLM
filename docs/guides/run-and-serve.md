@@ -54,6 +54,10 @@ The engine source is `engine/`, `harness/`, `nslm/`, `win/`, `Makefile` and `CMa
 `models/`, and the script writes `run-PACK.sh` (or `run-PACK.bat`) in the checkout. Git ignores the three.
 `git clean -x` deletes them.
 
+On macOS and Linux, `hf download REPO` without `--local-dir` stores the snapshot in the Hugging Face cache. When the
+pack folder is empty, the shell launcher uses that snapshot at the pinned revision. It does not download the weights
+again.
+
 ## Get a model folder
 
 Download a model from [the model list](../reference/models.md), or make one. Read

@@ -180,6 +180,25 @@ case $root in "~") root=$HOME ;; "~/"*) root=$HOME/${root#"~/"} ;; esac   # read
 dir=${root:-$here/models}/${repo#*/}
 mkdir -p "$dir"
 
+# An `hf download` without --local-dir keeps the files in the Hugging Face cache. If this folder is empty, use that
+# pinned snapshot. Symlinks keep the cache files untouched and let the normal size and SHA-256 checks below run.
+cacheused= has_file=
+for f in "$dir"/*; do [ -e "$f" ] && { has_file=1; break; }; done
+if [ -z "$has_file" ]; then
+    m=${repo//\//--}
+    hfc=${HF_HUB_CACHE:-${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}/hub}
+    for snap in "$hfc/models--$m/snapshots/$rev" "${root:-$here/models}/models--$m/snapshots/$rev"; do
+        if [ -d "$snap" ]; then
+            echo "Using the Hugging Face cache snapshot at $snap"
+            for f in "$snap"/*; do
+                [ -e "$f" ] && [ ! -e "$dir/${f##*/}" ] && ln -s "$f" "$dir/"
+            done
+            cacheused=1
+            break
+        fi
+    done
+fi
+
 # the files at their pinned revisions, each checked by size and SHA-256. .nslm-verified lists "path size id" for each
 # file checked at this revision (id: a large file's SHA-256, git:BLOB for a small one). An earlier revision's line or
 # v0.1.0's bare path matches nothing: then a large file of the right size and SHA-256 stays, and any other downloads again.
@@ -210,6 +229,13 @@ ver=$dir/.nslm-verified
 touch "$ver"
 old=$(cat "$ver") check=0 need=0 hashed=0
 : >"$ver"
+if [ -n "$cacheused" ]; then   # hf already checks its snapshot files. Its small files carry a git id, not SHA-256.
+    while read -r p s h; do
+        case $h in git:*) if [ -f "$dir/$p" ] && [ $(( $(wc -c <"$dir/$p") )) -eq "$s" ]; then
+            old="$old"$'\n'"$p $s $h"
+        fi ;; esac
+    done <<<"$list"
+fi
 while read -r p s h; do
     case $p in /* | *..*) fail "The pack lists an unsafe path: $p" ;; esac
     f=$dir/$p

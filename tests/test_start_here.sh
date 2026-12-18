@@ -255,6 +255,14 @@ EOF
     runp "$t/nohf:$t/good"
     check "a wrong SHA-256: the file goes, and the run stops" '[ ! -e "$m/a.safetensors" ] && [ ! -e "$m/a.safetensors.part" ] && [ "$(cat "$t/rc")" = 1 ] && grep -q "a.safetensors failed its size or SHA-256 check" "$t/log" && grep -q "Run start-here.sh again" "$t/log"'
     check "a wrong SHA-256: the other files check out" '[ "$(wc -l <"$m/.nslm-verified")" -eq 3 ] && ! grep -q "nslm-chat failed" "$t/log"'
+
+    # A model downloaded by `hf download` lives in the HF cache. Reuse that snapshot, not a new download.
+    rm -rf "$m"
+    mkdir -p "$t/hfhome/hub/models--test--tiny/snapshots/0123abc"
+    cp -R "$t/rel/pack/." "$t/hfhome/hub/models--test--tiny/snapshots/0123abc/"
+    tree >"$t/rel/tree.json"
+    runp "$t/nohf:$t/good"
+    check "an HF cache snapshot is reused without a download" 'same && ! grep -q resolve "$t/curl.log" && grep -q "nslm-chat failed" "$t/log"'
 fi
 
 [ "$fails" -eq 0 ] && echo "start-here: all checks passed" || { echo "start-here: $fails checks failed"; exit 1; }
