@@ -1,150 +1,169 @@
 # NanoSeedLM
 
-NanoSeedLM runs mixture-of-experts language models in less memory. It uses two methods:
-
-- [SeedLM](https://arxiv.org/abs/2410.10714) replaces stored weights with seeds. The GPU makes the weights from the
-  seeds at run time.
-- [TransMLA](https://arxiv.org/abs/2502.07864) converts the model's attention to multi-head latent attention (MLA).
-  The MLA model keeps less than half the KV cache of the original. Only the K2-Horizon-MoVA models use it.
-
-The project has three parts:
-
-- An inference engine in C99, with Metal kernels for Apple Silicon and CUDA kernels for NVIDIA GPUs.
-- An MLX loader in each [Hugging Face model repository](docs/reference/models.md), for use in
-  [oMLX](https://github.com/jundot/omlx) or mlx-vlm.
-- The tools that make the seeds and pack the models.
+NanoSeedLM runs language models locally on Apple Silicon with Metal and on NVIDIA GPUs with CUDA.
+Use `nslm-chat` for one prompt or `nslm-serve` for an OpenAI-compatible HTTP server.
+The engine can run mixture-of-experts models whose weights exceed GPU memory.
+The project also includes tools to compress model weights and MLX loaders for selected models.
 
 ## Supported models
 
-| Model family | Methods | oMLX or MLX | Metal engine | CUDA engine |
-|---|---|---|---|---|
-| [IFM/K2-Horizon-MoVA-36B-A4B](https://huggingface.co/IFM/K2-Horizon-MoVA-36B-A4B) | Seeds, MLA | oMLX | Yes | Yes (p4mx-q4v; the MLA packs are not checked) |
-| [Qwen/Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next) | Seed experts | mlx-vlm (oMLX not yet) | Not yet | Yes (`nslm-qwen4-gen` only) |
-| [IFM/K2-Horizon-0.9B](https://huggingface.co/IFM/K2-Horizon-0.9B) | Seeds | oMLX | No | No |
+| Model family | What the engine loads | Metal | CUDA |
+|---|---|---|---|
+| [Mistral NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) | Original checkpoint with MXFP4 routed experts and BF16 weights | Yes | Yes |
+| [Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next) | Trellis packs (TCQ4, TCQ3-D4, TCQ3) and seed packs (P4, P3) | Yes | Yes |
+| [K2-Horizon-MoVA-36B-A4B](https://huggingface.co/IFM/K2-Horizon-MoVA-36B-A4B) | Seed packs with original attention or multi-head latent attention (MLA) | Yes | Use p4mx-q4v. See the [MLA limits](docs/reference/models.md#runtimes). |
+| [K2-Horizon-0.9B](https://huggingface.co/IFM/K2-Horizon-0.9B) | Seed pack for oMLX only | No | No |
 
-[The model list](docs/reference/models.md) gives each published model and the runtimes that load it.
-
-## Should you use it?
-
-For daily use, probably not. A seed model is not faster than an affine quantization (Q4, Q8) of the same model, and
-its quality is not better. A seed model is often a little smaller than an affine model of similar quality. That is
-the gain.
-
-If you want the fastest or the most accurate version of a model on your machine, use an affine quantization of the
-original model. Use NanoSeedLM for one of these purposes:
-
-- To get the longest K2-Horizon-MoVA context that your Mac can hold.
-- To get the smallest model file at a given quality.
-- To do research on seeded weights.
-
-## Highlights
-
-- **Seeds instead of stored weights.** The model file keeps each block of 8 weights as a 16-bit seed and a few small
-  numbers. The GPU makes the weights again from the seed inside each matrix multiply.
-- **A smaller KV cache.** The K2-Horizon-MoVA MLA models keep less than half the KV cache of the original model. With
-  the 8-bit cache, the full 512K-token context fits on a 128 GB Mac, and much memory stays free.
-- **Experts in host memory.** The CUDA engine can keep the routed experts in RAM. A VRAM cache holds the recently used
-  experts. Qwen3.8-Flash-Next runs on a GPU with 16 GB of VRAM.
-- **No patches in oMLX or mlx-vlm.** Each model repository includes its own loader. Select **Trust Remote Code** for
-  the model. The loader supplies the seed kernels and the MLA attention.
-- **The same engine on Metal and CUDA.** The two engines compile the same C sources and run the same tests. Each GPU
-  kernel must match a C reference. The two engines give the same quality on the same model.
-
-## The trade-offs
-
-| You get | You give |
-|---|---|
-| A model file a little smaller than an affine model of similar quality | Slower decode, because the GPU computes the weights |
-| A KV cache less than half the size (MLA models) | Some quality, because the MLA conversion moves the model away from the original |
-| Long contexts on smaller machines | Slower processing of long prompts, because MLA attention does more arithmetic |
-
-The MLA models also repeat themselves more often than the original in long generations. Set a limit on the output
-length. A small number of texts cause most of the MLA quality loss, and we do not know why yet. The measurements are
-in [the documentation](docs/index.md).
+Both `nslm-chat` and `nslm-serve` support the first three families. See [Models](#models) for downloads and MLX options.
 
 ## Get started
 
-### In oMLX (Mac, K2-Horizon)
+### Start NemoChonk from a checkout
 
-1. Download a model, for example
-   [K2-Horizon-MoVA-36B-A4B-MLA-NanoSeedLM-P4](https://huggingface.co/txgsync/K2-Horizon-MoVA-36B-A4B-MLA-NanoSeedLM-P4).
-2. In oMLX, select **Trust Remote Code** for the model.
+The engine reads Mistral's checkpoint directly. You can [use an existing download](#use-an-existing-model-folder)
+or let the launcher download it. Use the source on `main` for NemoChonk. The `v0.1.1` binaries predate this model.
 
-For long contexts, read [The MLX loader](docs/guides/mlx.md).
+Allow about 64 GB of disk space. The launcher uses these memory requirements for NemoChonk.
 
-### With the engine (Mac, K2-Horizon)
+| Platform | Memory | Build tools |
+|---|---|---|
+| macOS on Apple Silicon | 128 GB unified memory | Xcode command-line tools and the Metal compiler |
+| Windows on NVIDIA Ampere or newer | 128 GB RAM and 16 GB VRAM | Visual Studio 2022 Build Tools (C++), CUDA Toolkit, CMake and Ninja |
+| Linux on NVIDIA Ampere or newer | 128 GB RAM and 16 GB VRAM | GCC or Clang, ICU, CUDA Toolkit, CMake and Ninja |
 
-You need Apple Silicon and the Xcode command-line tools.
+Check the [build requirements](docs/guides/build.md#requirements) first. For a new checkout, run these commands.
 
 ```bash
-make
-out/bin/nslm-chat --model MODEL_DIR "Why do tide pools matter?"
-out/bin/nslm-serve --model MODEL_DIR --port 8080
+git clone https://github.com/mbarnson/NanoSeedLM.git
+cd NanoSeedLM
 ```
 
-`nslm-serve` is an OpenAI-compatible server. It supports streaming, tool calls and continuous batching. Read
-[Run and serve](docs/guides/run-and-serve.md).
+Run the command for your platform from the repository root. If the launcher selects an older binary,
+[build the engine from source](docs/guides/build.md#build).
 
-### In mlx-vlm (Mac, Qwen3.8-Flash-Next)
+**Windows PowerShell**
 
-You need mlx-vlm 0.7.12 or later. The model card tells how to keep the PLE table on the SSD. Read
-[The MLX loader](docs/guides/mlx.md).
+```powershell
+.\start\START-HERE.bat NemoChonk
+```
+
+**macOS or Linux**
+
+```bash
+./start/start-here.sh NemoChonk
+```
+
+The launcher checks the model files, runs a short chat and starts the server at
+`http://127.0.0.1:8080/v1`. Use `run-NemoChonk.bat` or `./run-NemoChonk.sh` for later starts.
+To choose a Qwen trellis pack, run the launcher without arguments.
+
+### Use an existing model folder
+
+[Build the engine](docs/guides/build.md#build) and replace `MODEL_DIR` with your model folder.
+For NemoChonk, use the snapshot folder that contains `params.json`, `tekken.json` and the consolidated safetensors shards.
+This avoids a second download. Run the following NemoChonk examples from the repository root.
+
+**Windows PowerShell**
+
+```powershell
+.\build\bin\nslm-chat.exe --model "MODEL_DIR" --effort low --max-tokens 32 "Reply with only the word Hello."
+.\build\bin\nslm-serve.exe --model "MODEL_DIR" --model-id NemoChonk-Nano-95B-A7B-Preview --ctx 32768 --port 8080
+```
+
+**macOS or Linux**
+
+```bash
+bin=build/bin
+[ "$(uname -s)" != Darwin ] || bin=out/bin
+"$bin/nslm-chat" --model "MODEL_DIR" --effort low --max-tokens 32 "Reply with only the word Hello."
+"$bin/nslm-serve" --model "MODEL_DIR" --model-id NemoChonk-Nano-95B-A7B-Preview --ctx 32768 --port 8080
+```
+
+### Connect an OpenAI-compatible client
+
+Use `http://127.0.0.1:8080/v1` as the base URL. Get the model ID from `GET /v1/models`.
+For a short test, send this JSON to `POST /v1/chat/completions`.
+
+```json
+{
+  "model": "NemoChonk-Nano-95B-A7B-Preview",
+  "messages": [{"role": "user", "content": "What is 2+2? Reply only with the digit."}],
+  "reasoning_effort": "low",
+  "temperature": 0,
+  "max_completion_tokens": 128
+}
+```
+
+NemoChonk defaults to `high` reasoning effort. Use `low`, `high` or `max` with `reasoning_effort` or the chat command's `--effort` option.
+Reasoning and the final answer share the output token budget.
+Set `--ctx` large enough for both the prompt and the output. NemoChonk processes one request at a time and queues the rest.
+See [Run and serve](docs/guides/run-and-serve.md#api) for streaming, tool calls and access settings.
+
+### Control NemoChonk multi-token prediction
+
+Metal and CUDA enable adaptive multi-token prediction (MTP) by default when the draft head fits.
+The engine uses recent acceptance rates and elapsed time to choose zero to three drafts per step.
+The target sampler verifies each proposal. Extra drafts can slow some requests.
+
+| Option for `nslm-chat` or `nslm-serve` | Effect |
+|---|---|
+| `--mtp on` or `--mtp auto` | Require adaptive MTP |
+| `--no-mtp` or `--mtp off` | Disable MTP and save memory |
+| `--mtp 1`, `--mtp 2`, `--mtp 3` | Select a fixed draft depth |
+
+For the launcher, set [`ML5_MTP`](docs/reference/env.md) to `on` or `off` before you start it.
+Restart the server to change modes. The startup message shows the active mode.
+For Qwen, use [`Q4E_DRAFTS`](docs/reference/env.md).
+
+## Models
+
+- **NemoChonk.** Use the [original Mistral checkpoint](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) for text chat and completions.
+- **Qwen3.8-Flash-Next.** Choose [TCQ4](https://huggingface.co/txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ4),
+  [TCQ3-D4](https://huggingface.co/txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ3-D4) or
+  [TCQ3](https://huggingface.co/txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ3) for trellis experts.
+  The launcher recommends a pack based on memory. The engines map the PLE n-gram table from disk.
+  The system caches the rows that each session reads.
+- **K2-Horizon-MoVA.** Use [p4mx-q4v](https://huggingface.co/txgsync/K2-Horizon-MoVA-36B-A4B-NSLM-p4mx-q4v)
+  for the original attention or [MLA P4](https://huggingface.co/txgsync/K2-Horizon-MoVA-36B-A4B-MLA-NanoSeedLM-P4)
+  for a smaller KV cache on a Mac.
+
+The [model catalog](docs/reference/models.md) lists the K2 and Qwen packs, sizes and runtime compatibility.
+For K2 in [oMLX](https://github.com/jundot/omlx), select **Trust Remote Code** for a pack you trust.
+For Qwen, see the [MLX loader guide](docs/guides/mlx.md) and the [oMLX compatibility notes](docs/reference/models.md#runtimes).
+This example uses mlx-vlm 0.7.12 or later.
 
 ```bash
 python -m mlx_vlm.generate --model txgsync/Qwen3.8-Flash-Next-NanoSeedLM-P4 --trust-remote-code --prompt "Why do tide pools matter?"
 ```
 
-### With the engine (Windows or Linux)
-
-You need an NVIDIA GPU of the Ampere generation or newer. K2-Horizon-MoVA needs 12 GB or more of VRAM.
-Qwen3.8-Flash-Next runs on a 16 GB GPU. Its routed experts stay in RAM, or the engine reads them from the model files
-(`--stream-experts`). Read [Build and test](docs/guides/build.md) and [NVIDIA GPUs](docs/guides/cuda.md).
-
-```bash
-build/bin/nslm-qwen4-gen --model Qwen3.8-Flash-Next-NanoSeedLM-P4 --expert-cache-gb 8 --prompt "Why do tide pools matter?"
-```
-
-`nslm-chat` and `nslm-serve` do not run Qwen3.8-Flash-Next yet. Read
-[Run and serve](docs/guides/run-and-serve.md#qwen38-flash-next-on-cuda).
-
-## Models
-
-| Model | Attention | Weights | Size |
-|---|---|---|---|
-| [K2-Horizon-MoVA-36B-A4B-NSLM-p4mx-q4v](https://huggingface.co/txgsync/K2-Horizon-MoVA-36B-A4B-NSLM-p4mx-q4v) | GQA (original) | Seeds and affine | 22.8 GB |
-| [K2-Horizon-MoVA-36B-A4B-MLA-NanoSeedLM-P4](https://huggingface.co/txgsync/K2-Horizon-MoVA-36B-A4B-MLA-NanoSeedLM-P4) | MLA | Seeds | 22.2 GB |
-| [K2-Horizon-MoVA-36B-A4B-MLA-NanoSeedLM-P3](https://huggingface.co/txgsync/K2-Horizon-MoVA-36B-A4B-MLA-NanoSeedLM-P3) | MLA | Seeds | 20.1 GB |
-| [K2-Horizon-MoVA-36B-A4B-MLA](https://huggingface.co/txgsync/K2-Horizon-MoVA-36B-A4B-MLA) | MLA | BF16 | 75.6 GB |
-| K2-Horizon-MoVA-36B-A4B-MLA-[oQ4e](https://huggingface.co/txgsync/K2-Horizon-MoVA-36B-A4B-MLA-oQ4e), [oQ6e](https://huggingface.co/txgsync/K2-Horizon-MoVA-36B-A4B-MLA-oQ6e), [oQ8e](https://huggingface.co/txgsync/K2-Horizon-MoVA-36B-A4B-MLA-oQ8e) | MLA | Affine, for comparison | 22.9 to 40.6 GB |
-| [K2-Horizon-0.9B-NSLM-seeds-4bpw](https://huggingface.co/txgsync/K2-Horizon-0.9B-NSLM-seeds-4bpw) | GQA | Seeds | 0.5 GB |
-| [Qwen3.8-Flash-Next-NanoSeedLM-P4](https://huggingface.co/txgsync/Qwen3.8-Flash-Next-NanoSeedLM-P4) | Original (DeltaNet and attention) | Seed experts, the rest 4-bit | 105.7 GB |
-| [Qwen3.8-Flash-Next-NanoSeedLM-P3](https://huggingface.co/txgsync/Qwen3.8-Flash-Next-NanoSeedLM-P3) | Original (DeltaNet and attention) | Seed experts, the rest 4-bit | 98.2 GB |
-
 ## How it works
 
-**SeedLM.** A linear feedback shift register (LFSR) makes a sequence of numbers from a 16-bit seed. For each block of
-weights, a search finds the seed and the coefficients that come nearest to the original weights. The model file keeps
-only the seed and the coefficients. The SeedLM paper made the weights on an FPGA. NanoSeedLM makes them in GPU
-kernels. Read [SeedLM](docs/concepts/seedlm.md).
+The project explores how to fit larger models and longer contexts in memory.
+If speed or quality matters most, compare a seed pack with an affine quantization of the same model.
 
-**MLA.** The original model caches a key and a value for each group of attention heads and each token. The MLA model
-caches one small latent vector and one position key for each token. Attention reads the keys and values through the
-latent. Read [Multi-head latent attention](docs/concepts/mla.md) and [The KV cache](docs/concepts/kv-cache.md).
+- **[SeedLM](docs/concepts/seedlm.md).** A seed and a few coefficients represent a block of weights.
+  The GPU reconstructs the weights during each matrix multiply. This can reduce file size at the cost of slower decoding.
+- **[Trellis coding](docs/concepts/trellis.md).** Adjacent Qwen expert weights share bits in a stream.
+  The GPU reads a short window of bits to reconstruct each weight.
+- **[Multi-head latent attention](docs/concepts/mla.md).** The K2 MLA models store a compressed representation of each token in the
+  [KV cache](docs/concepts/kv-cache.md). This makes room for longer contexts.
+  The conversion can reduce quality and increase repetition in long answers.
+- **Expert memory.** CUDA can keep routed experts in system RAM and cache recently used experts in VRAM.
+  Transfers can limit decoding speed. Metal reads NemoChonk experts directly from the mapped checkpoint.
 
-**Parity.** The Metal and CUDA engines share their C code, their tests and their arithmetic. Read
-[Metal and CUDA parity](docs/concepts/parity.md).
+The C99 engine shares a common API and reference tests across platforms.
+See [Metal and CUDA parity](docs/concepts/parity.md) for differences between backends.
 
 ## Documentation
 
-The documentation starts at [docs/index.md](docs/index.md). The experiment record is [docs/log.md](docs/log.md), in
-date order. AI agents can start at [llms.txt](llms.txt).
+Start with the [documentation index](docs/index.md), the [experiment log](docs/log.md) or [llms.txt](llms.txt).
 
 ## Related work
 
-- [SeedLM](https://arxiv.org/abs/2410.10714), Shafipour et al., ICLR 2025. The method.
-- [TransMLA](https://arxiv.org/abs/2502.07864), Meng, Yao and Zhang, 2025. The conversion from GQA to MLA.
+- [SeedLM](https://arxiv.org/abs/2410.10714), Shafipour et al., ICLR 2025.
+- [TransMLA](https://arxiv.org/abs/2502.07864), Meng, Yao and Zhang, 2025.
 - [More related work](docs/reference/related-work.md).
 
 ## License
 
-MIT. See `LICENSE`. The model weights have their own licenses.
+MIT. See [LICENSE](LICENSE). The model weights have their own licenses.
