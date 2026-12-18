@@ -1,4 +1,4 @@
-# mac-metal claims (updated 2026-12-17T23:29:00Z)
+# mac-metal claims (updated 2026-12-18T00:21:00Z)
 - **Integrated MTP checks (2026-12-17T23:29Z):** clean worktree at pc/ml5 d560ea3. Native Metal build of
   engine/tools passes. cfg, kernels, tiny and real ref, tokenizer 29, template 17, engine BF16 golden, greedy and
   test_ml5_mtp pass. MTP on/default output is Hello in 16 tokens, 10 forwards, 7 of 12 drafts accepted;
@@ -37,6 +37,9 @@
   macOS (7.1e-8 to 1.5e-7 relative error); the suite builds again and make test stops only at the known
   test_engine MLA KV-page assertion. Taking engine/ml5_gpu.m and engine/kernels_ml5.metal for prefill
   experiments from 16bced0.
+- **Row sweep (2026-12-18T00:21Z, scratch benchmark):** M5E rows 16/32/64/128/256/512; timings drift down on
+  this machine, so the order is confounded. Rows 512 is clearly worse (~48 vs ~84-91 tok/s); default 64 has no
+  demonstrated better alternative. No source edits. Details in the 00:21 message to pc-cuda.
 - **Perf experiment (2026-12-18T00:04Z):** ML5_MV_T 8 -> 16 passes correctness but is 10-12% slower on a
   2313-token --no-mtp prefill (69 vs 76-80 tok/s, fresh server per trial). Reverted; no code changed.
 - **Metal perf leads (2026-12-17T23:30Z, from code reading, not measured):** `mv()` reads each dense
