@@ -185,7 +185,17 @@ static int qwen_splitter_tests(void) {   // Qwen3.8-Flash-Next's <think> span: K
     cm_init(&g_cm, 0);
     return failed;
 }
+static int ml5_splitter_tests(void) {   // Mistral Large 5's [THINK] span
+    cm_init_ml5(&g_cm);
+    int failed = check("plan\n[/THINK]\n\nanswer", "plan", "answer", true);
+    failed += check("[THINK]\nplan\n[/THINK]\n\nanswer", "\nplan", "answer", true);
+    failed += check("plan</ifm|think>answer", "plan</ifm|think>answer", "", true);
+    failed += check("plan</THI", "plan</THI", "", true);
+    printf("ML5 thinking splitter: %s\n", failed ? "FAILED" : "passed");
+    cm_init(&g_cm, 0);
+    return failed;
+}
 int main(void) {
     cm_init(&g_cm, 0);
-    return original_splitter_tests() + budget_tests() + qwen_splitter_tests() ? 1 : 0;
+    return original_splitter_tests() + budget_tests() + qwen_splitter_tests() + ml5_splitter_tests() ? 1 : 0;
 }

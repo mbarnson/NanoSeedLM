@@ -224,11 +224,17 @@ int eng_generate(Eng* e, const int* seqs, int nseq, int n_new, int mode, int32_t
     return nseq != 1 || generate(e, seqs[0], n_new, pick_max, NULL, out, st, 0, mode == ENG_MODE_AR) != n_new ? -1 : 0;
 }
 
-int64_t eng_kv_bytes(Eng* e) { (void) e; return 0; }   // no KV files: the recurrent state is not in the KV cache
-int eng_kv_read(Eng* e, int seq, int p0, int p1, void* dst) { (void) e; (void) seq; (void) p0; (void) p1; (void) dst; return -1; }
+int64_t eng_kv_bytes(Eng* e) { return m5e_kv_bytes(e->m); }
+int eng_kv_read(Eng* e, int seq, int p0, int p1, void* dst) {
+    return seq ? -1 : m5e_kv_read(e->m, p0, p1, dst);
+}
 int eng_kv_write(Eng* e, int seq, const int32_t* ids, int p0, int p1, const void* src) {
-    (void) e; (void) seq; (void) ids; (void) p0; (void) p1; (void) src;
-    return -1;
+    if (seq || !ids || p1 < 0 || p1 > e->max_pos || reserve(e, p1) || m5e_kv_write(e->m, ids, p0, p1, src)) return -1;
+    memcpy(e->hist, ids, sizeof(int32_t) * (size_t) p1);
+    e->n = e->at = p1;
+    e->has_last = 0;
+    memset(&e->policy, 0, sizeof e->policy);
+    return 0;
 }
 
 int eng_score(Eng* e, int seq, const int32_t* ids, int from, int count, float* logits) {

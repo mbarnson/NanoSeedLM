@@ -8,6 +8,7 @@
 #include "ml5_cfg.h"
 
 #define M5E_ROWS 64   // default rows of one forward (a prompt goes through in chunks of this many tokens)
+#define M5E_CACHE_BLOCK 256   // one cold-cache block: token caches and the GDP state after its last token
 
 typedef struct M5Eng M5Eng;
 
@@ -33,3 +34,10 @@ const char* m5e_error(const M5Eng* e);
 int m5e_drafts(const M5Eng* e);
 int m5e_verify(M5Eng* e, int32_t pending, int depth, int32_t* batch, float* logits);
 int m5e_commit(M5Eng* e, int keep);
+
+// Cold-cache blocks: one block holds the MQA/indexer token caches and the GDP + MTP state at its boundary.
+// m5e_kv_bytes is the block's bytes per token (m5e_kv_bytes * M5E_CACHE_BLOCK = one block).  p1 must be a multiple
+// of M5E_CACHE_BLOCK.  m5e_kv_write also sets the context position to p1.
+int64_t m5e_kv_bytes(const M5Eng* e);
+int m5e_kv_read(M5Eng* e, int p0, int p1, void* dst);
+int m5e_kv_write(M5Eng* e, const int32_t* ids, int p0, int p1, const void* src);

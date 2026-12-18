@@ -51,6 +51,9 @@ struct M5Eng {
     NsModel nm;
     char err[256];
     int max_pos, rows, pos;
+    size_t kv_snap_bytes;
+    int kv_nsnap;
+    uint8_t* kv_snap, *kv_snap_ok;
     Blk* blk;
     Mtp mt;
     const NsTensor* emb;
@@ -84,6 +87,112 @@ static int fail(M5Eng* e, const char* fmt, ...) {
 
 static int gpu(M5Eng* e, cudaError_t rc, const char* what) {
     return rc == cudaSuccess ? 0 : fail(e, "%s: %s", what, cudaGetErrorString(rc));
+}
+
+static size_t ml5_snapshot_bytes(const M5Eng* e) {
+    size_t n = e->mt.depth ? (size_t) e->c.d * sizeof(float) : 0;
+    for (int b = 0; b < e->c.n_blocks; ++b)
+        if (e->c.mixer[b] == 'M')
+            n += (ml5_gdp_conv_len(&e->c) + ml5_gdp_state_len(&e->c)) * sizeof(float);
+    return n;
+}
+static size_t ml5_token_bytes(const M5Eng* e) {
+    size_t n = 0;
+    const int nb = e->c.n_blocks + (e->mt.depth != 0);
+    for (int b = 0; b < nb; ++b)
+        if (e->blk[b].K) {
+            n += (size_t) e->c.n_kv * (size_t) e->c.head_dim * 2 * sizeof(uint16_t);
+            if (e->c.ix_topk) n += (size_t) e->c.ix_dim * sizeof(float);
+        }
+    return n;
+}
+static void ml5_snapshot_take(M5Eng* e) {
+    if (!e->kv_snap || e->kv_nsnap < 1 || e->pos <= 0 || e->pos % M5E_CACHE_BLOCK) return;
+    const int k = e->pos / M5E_CACHE_BLOCK - 1;
+    if (k < 0 || k >= e->kv_nsnap) return;
+    uint8_t* p = e->kv_snap + (size_t) k * e->kv_snap_bytes;
+    for (int b = 0; b < e->c.n_blocks; ++b) {
+        Blk* L = &e->blk[b];
+        if (e->c.mixer[b] != 'M') continue;
+        size_t n = ml5_gdp_conv_len(&e->c) * sizeof(float);
+        if (gpu(e, cudaMemcpy(p, L->conv, n, cudaMemcpyDeviceToHost), "cache snapshot")) return;
+        p += n;
+        n = ml5_gdp_state_len(&e->c) * sizeof(float);
+        if (gpu(e, cudaMemcpy(p, L->S, n, cudaMemcpyDeviceToHost), "cache snapshot")) return;
+        p += n;
+    }
+    if (e->mt.depth) {
+        if (gpu(e, cudaMemcpy(p, e->mt.prev, (size_t) e->c.d * sizeof(float), cudaMemcpyDeviceToHost), "cache snapshot")) return;
+    }
+    e->kv_snap_ok[k] = 1;
+}
+
+int64_t m5e_kv_bytes(const M5Eng* e) {
+    if (!e->kv_snap || e->kv_nsnap < 1) return 0;
+    return (int64_t) ml5_token_bytes(e) + (int64_t) ((e->kv_snap_bytes + M5E_CACHE_BLOCK - 1) / M5E_CACHE_BLOCK);
+}
+
+int m5e_kv_read(M5Eng* e, int p0, int p1, void* dst) {
+    if (!e || !dst || p0 < 0 || p1 - p0 != M5E_CACHE_BLOCK || p0 % M5E_CACHE_BLOCK || p1 > e->pos) return -1;
+    const int k = p1 / M5E_CACHE_BLOCK - 1;
+    if (!e->kv_snap || k < 0 || k >= e->kv_nsnap || !e->kv_snap_ok[k]) return -1;
+    uint8_t* d = (uint8_t*) dst;
+    memcpy(d, e->kv_snap + (size_t) k * e->kv_snap_bytes, e->kv_snap_bytes);
+    d += e->kv_snap_bytes;
+    const size_t nkv = (size_t) e->c.n_kv * (size_t) e->c.head_dim, nb = (size_t) (p1 - p0);
+    for (int b = 0; b < e->c.n_blocks + (e->mt.depth != 0); ++b) {
+        Blk* L = &e->blk[b];
+        if (!L->K) continue;
+        if (gpu(e, cudaMemcpy(d, L->K + (size_t) p0 * nkv, nb * nkv * 2, cudaMemcpyDeviceToHost), "cache read")) return -1;
+        d += nb * nkv * 2;
+        if (gpu(e, cudaMemcpy(d, L->V + (size_t) p0 * nkv, nb * nkv * 2, cudaMemcpyDeviceToHost), "cache read")) return -1;
+        d += nb * nkv * 2;
+        if (L->IK) {
+            const size_t bytes = (size_t) e->c.ix_dim * sizeof(float);
+            if (gpu(e, cudaMemcpy(d, L->IK + (size_t) p0 * e->c.ix_dim, nb * bytes, cudaMemcpyDeviceToHost), "cache read")) return -1;
+            d += nb * bytes;
+        }
+    }
+    return 0;
+}
+
+int m5e_kv_write(M5Eng* e, const int32_t* ids, int p0, int p1, const void* src) {
+    (void) ids;
+    if (!e || !src || p0 < 0 || p1 - p0 != M5E_CACHE_BLOCK || p0 % M5E_CACHE_BLOCK ||
+        p1 > e->max_pos || !e->kv_snap || p1 > e->kv_nsnap * M5E_CACHE_BLOCK) return -1;
+    const uint8_t* d = (const uint8_t*) src;
+    for (int b = 0; b < e->c.n_blocks; ++b) {
+        Blk* L = &e->blk[b];
+        if (e->c.mixer[b] != 'M') continue;
+        size_t n = ml5_gdp_conv_len(&e->c) * sizeof(float);
+        if (gpu(e, cudaMemcpy(L->conv, d, n, cudaMemcpyHostToDevice), "cache write")) return -1;
+        d += n;
+        n = ml5_gdp_state_len(&e->c) * sizeof(float);
+        if (gpu(e, cudaMemcpy(L->S, d, n, cudaMemcpyHostToDevice), "cache write")) return -1;
+        d += n;
+    }
+    if (e->mt.depth) {
+        if (gpu(e, cudaMemcpy(e->mt.prev, d, (size_t) e->c.d * sizeof(float), cudaMemcpyHostToDevice), "cache write")) return -1;
+        d += (size_t) e->c.d * sizeof(float);
+    }
+    const size_t nkv = (size_t) e->c.n_kv * (size_t) e->c.head_dim, nb = (size_t) (p1 - p0);
+    for (int b = 0; b < e->c.n_blocks + (e->mt.depth != 0); ++b) {
+        Blk* L = &e->blk[b];
+        if (!L->K) continue;
+        if (gpu(e, cudaMemcpy(L->K + (size_t) p0 * nkv, d, nb * nkv * 2, cudaMemcpyHostToDevice), "cache write")) return -1;
+        d += nb * nkv * 2;
+        if (gpu(e, cudaMemcpy(L->V + (size_t) p0 * nkv, d, nb * nkv * 2, cudaMemcpyHostToDevice), "cache write")) return -1;
+        d += nb * nkv * 2;
+        if (L->IK) {
+            const size_t bytes = (size_t) e->c.ix_dim * sizeof(float);
+            if (gpu(e, cudaMemcpy(L->IK + (size_t) p0 * e->c.ix_dim, d, nb * bytes, cudaMemcpyHostToDevice), "cache write")) return -1;
+            d += nb * bytes;
+        }
+    }
+    e->pos = p1;
+    e->mt.pending = 0;
+    memset(e->kv_snap_ok, 0, (size_t) e->kv_nsnap);
+    return 0;
 }
 
 static void* dbuf(M5Eng* e, const void* src, size_t bytes) {
@@ -433,6 +542,8 @@ void m5e_close(M5Eng* e) {
     free(e->alloc);
     free(e->experts);
     free(e->embed);
+    free(e->kv_snap);
+    free(e->kv_snap_ok);
     free(e->blk);
     ns_close(&e->nm);
     free(e);
@@ -445,6 +556,7 @@ const char* m5e_error(const M5Eng* e) { return e->err; }
 void m5e_reset(M5Eng* e) {
     e->pos = 0;
     e->mt.pending = 0;
+    if (e->kv_snap_ok) memset(e->kv_snap_ok, 0, (size_t) e->kv_nsnap);
     // An interrupted upload may have left a slot marked present before its copy finished.
     int invalidate = e->err[0] && e->pool.slots;
     e->err[0] = 0;
@@ -537,6 +649,16 @@ M5Eng* m5e_open(const char* model_dir, const M5EOpts* o, char* err, int errlen) 
     build_cache(e);
     if (e->layers && !e->err[0]) stage_start(e, threads);
     if (!e->err[0]) m5e_reset(e);
+    if (!e->err[0]) {
+        e->kv_snap_bytes = ml5_snapshot_bytes(e);
+        e->kv_nsnap = e->max_pos / M5E_CACHE_BLOCK;
+        if (e->kv_nsnap > 128) e->kv_nsnap = 128;
+        if (e->kv_snap_bytes && e->kv_nsnap) {
+            e->kv_snap = (uint8_t*) malloc(e->kv_snap_bytes * (size_t) e->kv_nsnap);
+            e->kv_snap_ok = (uint8_t*) calloc((size_t) e->kv_nsnap, 1);
+            if (!e->kv_snap || !e->kv_snap_ok) fail(e, "out of host memory for cache snapshots");
+        } else e->kv_nsnap = 0;
+    }
     if (e->err[0]) { snprintf(err, errlen, "%s", e->err); m5e_close(e); return NULL; }
     return e;
 }
@@ -741,6 +863,7 @@ int m5e_commit(M5Eng* e, int keep) {
     if (mt_update(e, m->batch, keep, pos) || gpu(e, cudaStreamSynchronize(0), "ML5 commit")) return -1;
     m->pending = 0;
     e->pos = pos + keep;
+    ml5_snapshot_take(e);
     return 0;
 }
 
@@ -753,6 +876,7 @@ int m5e_forward(M5Eng* e, const int32_t* ids, int n, float* logits) {
     for (int i = 0; i < n; i += e->rows) {
         int T = n - i < e->rows ? n - i : e->rows;
         if (forward_rows(e, ids + i, T, logits ? logits + (size_t) i * e->c.vocab : NULL)) return -1;
+        ml5_snapshot_take(e);
     }
     return 0;
 }

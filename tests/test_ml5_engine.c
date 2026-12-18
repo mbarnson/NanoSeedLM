@@ -98,6 +98,36 @@ static void tiny(void) {
     m5e_close(e);
 }
 
+static void cache_snapshot(void) {
+    char err[256] = "";
+    M5EOpts o = {1024, 4, "out/res", 0};
+    M5Eng* e = m5e_open("tests/data/ml5_tiny", &o, err, sizeof err);
+    if (!e) { CHECK(0, "cache open: %s", err); return; }
+    const int V = m5e_cfg(e)->vocab, n = M5E_CACHE_BLOCK;
+    int32_t ids[M5E_CACHE_BLOCK];
+    float* a = (float*) malloc(sizeof(float) * (size_t) V);
+    float* b = (float*) malloc(sizeof(float) * (size_t) V);
+    CHECK(a && b, "cache logits memory");
+    for (int i = 0; i < n; ++i) ids[i] = i * 17 % V;
+    CHECK(m5e_forward(e, ids, n, NULL) == 0, "cache prefill: %s", m5e_error(e));
+    CHECK(m5e_forward(e, ids, 1, a) == 0, "cache first token: %s", m5e_error(e));
+    const int64_t per = m5e_kv_bytes(e);
+    CHECK(per > 0, "cache block bytes %lld", (long long) per);
+    uint8_t* buf = (uint8_t*) malloc((size_t) per * M5E_CACHE_BLOCK);
+    CHECK(buf && m5e_kv_read(e, 0, n, buf) == 0, "KV block read");
+    m5e_reset(e);
+    CHECK(m5e_pos(e) == 0, "cache reset position");
+    CHECK(m5e_kv_write(e, ids, 0, n, buf) == 0, "KV block write");
+    CHECK(m5e_pos(e) == n, "cache restored position %d", m5e_pos(e));
+    CHECK(m5e_forward(e, ids, 1, b) == 0, "cache restored token: %s", m5e_error(e));
+    CHECK(!memcmp(a, b, sizeof(float) * (size_t) V), "cache restore changes logits");
+    printf("ML5 cache snapshot: a 256-token block restores the next-token logits\n");
+    free(buf);
+    free(a);
+    free(b);
+    m5e_close(e);
+}
+
 static void real(const char* dir, const char* golden) {
     char err[256] = "";
     M5EOpts o = {4096, 0, "out/res", 0};
@@ -128,6 +158,7 @@ static void real(const char* dir, const char* golden) {
 
 int main(void) {
     tiny();
+    cache_snapshot();
     const char *dir = getenv("ML5_DIR"), *golden = getenv("ML5_GOLDEN");
     if (dir && *dir && golden && *golden) real(dir, golden);
     else printf("ML5_DIR and ML5_GOLDEN not both set: the real model's checks skipped\n");
