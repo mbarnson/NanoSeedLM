@@ -174,8 +174,20 @@ fi
 line=$(awk -v n="$pick" '$1 == n' <<<"$PACKS")
 [ -n "$line" ] || fail "Unknown pack $pick. Use K2-Horizon-MoVA, TCQ4, TCQ3-D4, TCQ3 or NemoChonk."
 read -r _ repo rev _ <<<"$line"
+m=${repo//\//--}
+hfc=${HF_HUB_CACHE:-${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}/hub}
+hfsnap=$hfc/models--$m/snapshots/$rev
 root=${2:-}
-[ -n "$root" ] || [ -n "${1:-}" ] || read -r -p "Model folder [$here/models] " root
+if [ -z "$root" ] && [ -z "${1:-}" ]; then
+    # Detect the model before asking where it is: a usual model folder or the HF cache snapshot needs no answer.
+    for candidate in "$here/models" "$HOME/models"; do
+        for f in "$candidate/${repo#*/}"/*; do
+            [ -e "$f" ] && { root=$candidate; break 2; }
+        done
+    done
+    [ -n "$root" ] || [ ! -d "$hfsnap" ] || root=$here/models
+    [ -n "$root" ] || read -r -p "Model folder [$here/models] " root
+fi
 case $root in "~") root=$HOME ;; "~/"*) root=$HOME/${root#"~/"} ;; esac   # read -r keeps ~: else a folder named ~ here
 dir=${root:-$here/models}/${repo#*/}
 mkdir -p "$dir"
@@ -185,9 +197,7 @@ mkdir -p "$dir"
 cacheused= has_file=
 for f in "$dir"/*; do [ -e "$f" ] && { has_file=1; break; }; done
 if [ -z "$has_file" ]; then
-    m=${repo//\//--}
-    hfc=${HF_HUB_CACHE:-${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}/hub}
-    for snap in "$hfc/models--$m/snapshots/$rev" "${root:-$here/models}/models--$m/snapshots/$rev"; do
+    for snap in "$hfsnap" "${root:-$here/models}/models--$m/snapshots/$rev"; do
         if [ -d "$snap" ]; then
             echo "Using the Hugging Face cache snapshot at $snap"
             for f in "$snap"/*; do

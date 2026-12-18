@@ -263,6 +263,12 @@ EOF
     tree >"$t/rel/tree.json"
     runp "$t/nohf:$t/good"
     check "an HF cache snapshot is reused without a download" 'same && ! grep -q resolve "$t/curl.log" && grep -q "nslm-chat failed" "$t/log"'
+
+    # The cache lookup comes before the model folder question: no empty folder is needed.
+    rm -rf "$m"
+    (cd "$t" && printf 'TINY\n' | env -u HF_TOKEN HOME="$t/home2" HF_HOME="$t/hfhome" NSLM_PACKS="TINY test/tiny 0123abc 1 0 1 1" \
+        PATH="$t/nohf:$t/good:$PATH" bash "$pk/start-here.sh" >"$t/log" 2>&1)
+    check "a cached model skips the model folder question" 'grep -q "Using the Hugging Face cache snapshot" "$t/log" && grep -q "nslm-chat failed" "$t/log"'
 fi
 
 [ "$fails" -eq 0 ] && echo "start-here: all checks passed" || { echo "start-here: $fails checks failed"; exit 1; }
