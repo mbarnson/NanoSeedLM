@@ -186,6 +186,10 @@ When a request ends with at least `--kv-disk-min` (2048) cached tokens, the serv
 The key of each block is made from the tokens and the model weights. Thus a different model or quantization never
 uses the blocks of another model.
 
+The cold cache needs an engine that can save its context. K2-Horizon-MoVA does. Qwen3.8-Flash-Next and Mistral
+NemoChonk-Nano keep recurrent state and do not save their cache to disk. They print `nslm-serve: cold cache off
+(the engine cannot save its cache)` at startup.
+
 ### Context and the KV cache
 
 - `--ctx` sets the context of each slot (prompt and output). On a 32 GB Mac, 4096 fits. On a larger Mac, use a larger
