@@ -21,6 +21,7 @@ $packs = [ordered]@{
     'TCQ4'    = @('txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ4', '37f93190f0220c749ff5bd81b2153b02bf3c4b49', 96, 24, 128)
     'TCQ3-D4' = @('txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ3-D4', 'b3bc4f82a7b6d0abfaec07f8619fd5256be97aa2', 96, 16, 117)
     'TCQ3'    = @('txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ3', '603685c39c0328133872f0c6f9a657bf81def07e', 64, 12, 112)
+    'NemoChonk' = @('mistralai/NemoChonk-Nano-95B-A7B-Preview', '9cd610c3f4de49ebdaed5ca745acee74757713d6', 128, 16, 64)
 }
 if ($env:NSLM_PACKS) {   # another table, as start-here.sh reads it: lines "name repository revision RAM VRAM MacGB downloadGB"
     $packs = [ordered]@{}
@@ -30,7 +31,7 @@ if ($env:NSLM_PACKS) {   # another table, as start-here.sh reads it: lines "name
     }
 }
 
-Write-Host "NanoSeedLM: Qwen3.8-Flash-Next on this PC`n"
+Write-Host "NanoSeedLM: K2-Horizon-MoVA, Qwen3.8-Flash-Next or Mistral NemoChonk-Nano on this PC`n"
 if (-not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) { Fail "No NVIDIA driver found. Install driver 570 or newer: https://www.nvidia.com/drivers" }
 $g = ((& nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits) | Select-Object -First 1).Split(',') | ForEach-Object { $_.Trim() }
 $vram = [math]::Round([double]$g[1] / 1024)
@@ -107,12 +108,13 @@ else {
     Write-Host "  TCQ4     0.0415  for a GPU of 24 GB or more with 96 to 128 GB of RAM ($($packs['TCQ4'][4]) GB download)"
     Write-Host "  TCQ3-D4  0.0638  for a 16 GB GPU with 96 to 128 GB of RAM ($($packs['TCQ3-D4'][4]) GB download)"
     Write-Host "  TCQ3     0.0778  for a 12 or 16 GB GPU with 64 GB of RAM ($($packs['TCQ3'][4]) GB download)"
+    Write-Host "  NemoChonk  -      Mistral NemoChonk-Nano 95B at base weights: 128 GB RAM, 16 GB VRAM, or a 128 GB Mac ($($packs['NemoChonk'][4]) GB download)"
 }
 Write-Host "Each pack carries its PLE table at 8 bits. It stays on the disk, and the page cache holds the rows in use."
 $pick = $Pack
 if (-not $pick) { $pick = Read-Host "Pack [$rec]" }
 if (-not $pick) { $pick = $rec }
-if (-not $packs.Contains($pick)) { Fail "Unknown pack $pick. Use TCQ4, TCQ3-D4 or TCQ3." }
+if (-not $packs.Contains($pick)) { Fail "Unknown pack $pick. Use TCQ4, TCQ3-D4, TCQ3 or NemoChonk." }
 $root = $ModelDir
 if (-not $root -and -not $Pack) { $root = Read-Host "Model folder [$here\models]" }
 if (-not $root) { $root = "$here\models" }
@@ -268,9 +270,14 @@ if ($todo.Count) {
 Remove-Item -Force -ErrorAction SilentlyContinue $hfile
 $hfile = $null
 $pline = 'rem the pack''s own 8-bit PLE table (set Q4E_PLE_GGUF=FILE reads another, as a GGUF)'
+if ($pick -eq 'NemoChonk') { $pline = 'rem Mistral NemoChonk-Nano 95B at base weights: MXFP4 routed experts, BF16 for the rest' }
 
 Write-Host "`nThe pack is ready. One short chat:"
-& build\bin\nslm-chat.exe --model $dir --no-think --max-tokens 64 "Say hello in one short sentence."
+if ($pick -eq 'NemoChonk') {
+    & build\bin\nslm-chat.exe --model $dir --effort low --max-tokens 32 "Reply with only the word Hello."
+} else {
+    & build\bin\nslm-chat.exe --model $dir --no-think --max-tokens 64 "Say hello in one short sentence."
+}
 if ($LASTEXITCODE) { Fail "nslm-chat failed. See the message above." }
 $run = Join-Path $here "run-$pick.bat"
 Set-Content -Encoding ascii $run @(

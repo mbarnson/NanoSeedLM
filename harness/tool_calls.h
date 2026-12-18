@@ -11,3 +11,5 @@
 int tc_parse(const char* text, const Json* tools, char** visible, Json** calls, char* err, int errlen);
 // The same for Qwen3.8-Flash-Next's <tool_call> blocks; *visible loses the whitespace beside them.
 int tc_parse_qwen(const char* text, const Json* tools, char** visible, Json** calls, char* err, int errlen);
+// Mistral v13+ [TOOL_CALLS]NAME[ARGS]{json} blocks (one or more).  *visible is the text before the first block.
+int tc_parse_mistral(const char* text, const Json* tools, char** visible, Json** calls, char* err, int errlen);

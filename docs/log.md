@@ -967,3 +967,42 @@ Matt asked for packs without a format of our own. The three trellis packs now ca
 TCQ3 `603685c`). The Metal engine and mlx-vlm give the same text, CUDA gives the same logits, and decode is within
 0.7%. The packs need engine v0.1.2 (code `cdabec6`). The old revisions stay for v0.1.1. Read
 [the result](results/2026-11-07-tcq-safetensors.md) and [the plan](plans/2026-11-07-tcq-safetensors.md).
+
+## [2026-12-17] plan | NemoChonk-Nano at base weights
+
+Mistral released NemoChonk-Nano-95B-A7B-Preview. Its only runtime is a vLLM fork for H100 and Blackwell. The plan runs
+it in the Metal engine with the weights as shipped (MXFP4 experts, BF16 for the rest), then in the CUDA engine. A
+float32 torch golden from the fork's code checks the C reference. Read [the plan](plans/2026-12-17-nemochonk-nano.md).
+
+## [2026-12-17] result | NemoChonk-Nano: the golden and the C reference
+
+The float32 torch golden of the vLLM fork's code has an NLL of 1.34 nats per token on an English text, and its greedy
+answers are correct. The C reference matches it to a KL below 1e-9 at 421 positions (`c35236f`). MXFP8 emulation keeps
+the top token at 93.1%, below the 95% of gate NA, with the same NLL, so the engines use BF16. Read
+[the result](results/2026-12-17-ml5-golden-and-reference.md).
+
+## [2026-12-17] result | NemoChonk-Nano: Mistral's vLLM fork against our golden
+
+Mistral's vLLM fork on one HF Jobs H200 agrees with our float32 golden on the top token at 96.4% of 421 positions,
+below the 99% of gate NA item 4. vLLM on Hopper serves the scaled projections with MXFP8 weights. With the same
+weights the golden agrees at 98.1%, and each of the 8 remaining differences is a near tie. Three runs cost about
+$0.80. Read [the result](results/2026-12-17-ml5-vllm-reference.md).
+
+## [2026-12-17] result | NemoChonk-Nano: the Metal engine and the prompt 2 near tie
+
+The Metal engine passes gate NE's mean-KL limit on the 4 prompts against the BF16-cache golden: 5.2e-5 over 421
+positions. Its only top-token change is a router near tie at layer 12, row 4: the reference selects expert 9 and the
+engine selects 276, with a float64 margin of 3.8e-7. The BF16 key and value cache explains most of prompt 0, 1 and 3
+drift, not that row. Read [the result](results/2026-12-17-ml5-metal-engine.md).
+
+## [2026-12-17] result | NemoChonk-Nano: the tekken tokenizer and the v15 chat template
+
+The C tokenizer matches mistral-common on 29 texts and 25,480 ids. The v15 template matches it on 17 cases, in text
+and token ids. Only the template's own marker spans become control tokens, so message text cannot inject a fake
+system prompt. A fresh-checkout start script chat works. Read
+[the result](results/2026-12-17-ml5-tokenizer-and-v15-template.md).
+
+## [2026-12-17] result | NemoChonk-Nano CUDA expert staging
+
+At `04da97a`, four CPU threads reduced first-pass prefill time by 55% and increased decode speed by 23% on the RTX 4080.
+Repeat decode speed changed by less than 1%. All logits matched. Read [the measurement](results/2026-12-17-ml5-cuda-staging.md).

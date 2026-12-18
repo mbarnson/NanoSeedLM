@@ -13,7 +13,7 @@
 #include "json.h"
 #include "trellis.h"
 
-static const char* SUF[9][4] = {
+static const char* SUF[10][4] = {
     [NS_BF16] = {"", NULL, NULL, NULL},
     [NS_SEED4] = {".seeds", ".nibbles", ".exp_bias", NULL},
     [NS_Q8] = {".weight", ".scales", ".biases", NULL},
@@ -21,8 +21,9 @@ static const char* SUF[9][4] = {
     [NS_SEED4P4] = {".seeds", ".coefs", ".exp_bias", ".codes"},
     [NS_SEED6P8] = {".seeds", ".coefs", ".exp_bias", ".codes"},
     [NS_TCQ] = {".tcq_words", ".tcq_scales", NULL, NULL},
+    [NS_MXFP4] = {".weight", ".weight_scale", NULL, NULL},
 };
-static const char* DT[9][4] = {
+static const char* DT[10][4] = {
     [NS_BF16] = {"BF16", NULL, NULL, NULL},
     [NS_SEED4] = {"U16", "U16", "I32", NULL},
     [NS_Q8] = {"U32", "BF16", "BF16", NULL},
@@ -30,6 +31,7 @@ static const char* DT[9][4] = {
     [NS_SEED4P4] = {"U16", "U16", "I32", "U8"},
     [NS_SEED6P8] = {"U16", "U32", "I32", "U8"},
     [NS_TCQ] = {"U32", "BF16", NULL, NULL},
+    [NS_MXFP4] = {"U8", "U8", NULL, NULL},
 };
 
 static uint64_t stream_len(int enc, int slices, int rows, int cols, int group, int s) {
@@ -47,6 +49,7 @@ static uint64_t stream_len(int enc, int slices, int rows, int cols, int group, i
         const uint64_t sr = (uint64_t) slices * (uint64_t) rows;
         return s == 0 ? 4 * sr * nslm_tq_row_words(cols, T, L, K) : s == 1 ? 2 * sr * (uint64_t) ((cols + T - 1) / T) : 0;
     }
+    case NS_MXFP4: return s == 0 ? n / 2 : s == 1 ? n / 32 : 0;
     case NS_SEEDS3: {   // blocks of 12, the last one of a row padded; one exponent code byte each
         const uint64_t nb = (uint64_t) slices * (uint64_t) rows * (uint64_t) ((cols + 11) / 12);
         return s < 2 ? 2 * nb : s == 2 ? 4 * (uint64_t) slices : nb;
@@ -94,13 +97,19 @@ static Json* folder_json(const char* dir, const char* name, int* there, char* er
     return j;
 }
 
-// Shard file names: from the index, else model*.safetensors in the folder.
+// Shard file names: from the index, else model*.safetensors in the folder.  A Mistral consolidated checkpoint names
+// them consolidated*: its index is consolidated.safetensors.index.json.
 static int shard_names(const char* dir, char*** out, char* err, int errlen) {
     char path[2048];
-    snprintf(path, sizeof path, "%s/model.safetensors.index.json", dir);
+    const char* ix = "model.safetensors.index.json";
     int n = 0, there;
     char** v = NULL;
-    Json* j = folder_json(dir, "model.safetensors.index.json", &there, err, errlen);
+    Json* j = folder_json(dir, ix, &there, err, errlen);
+    if (!there) {
+        ix = "consolidated.safetensors.index.json";
+        j = folder_json(dir, ix, &there, err, errlen);
+    }
+    snprintf(path, sizeof path, "%s/%s", dir, ix);
     if (there) {
         const Json* wm = json_get(j, "weight_map");
         if (!wm || wm->t != J_OBJ) { json_free(j); snprintf(err, (size_t) errlen, "%s: no weight_map", path); return -1; }
@@ -114,14 +123,17 @@ static int shard_names(const char* dir, char*** out, char* err, int errlen) {
         }
         json_free(j);
     } else {
-        DIR* d = opendir(dir);
-        if (!d) { snprintf(err, (size_t) errlen, "%s: %s", dir, strerror(errno)); return -1; }
-        for (struct dirent* de; (de = readdir(d));)
-            if (!strncmp(de->d_name, "model", 5) && ends(de->d_name, ".safetensors")) {
-                v = (char**) realloc(v, sizeof(char*) * (size_t) (n + 1));
-                v[n++] = strdup(de->d_name);
-            }
-        closedir(d);
+        for (int pass = 0; pass < 2 && !n; ++pass) {   // model*, else consolidated* (win/compat/dirent.h has no rewinddir)
+            const char* pre = pass ? "consolidated" : "model";
+            DIR* d = opendir(dir);
+            if (!d) { snprintf(err, (size_t) errlen, "%s: %s", dir, strerror(errno)); return -1; }
+            for (struct dirent* de; (de = readdir(d));)
+                if (!strncmp(de->d_name, pre, strlen(pre)) && ends(de->d_name, ".safetensors")) {
+                    v = (char**) realloc(v, sizeof(char*) * (size_t) (n + 1));
+                    v[n++] = strdup(de->d_name);
+                }
+            closedir(d);
+        }
     }
     if (!n) { snprintf(err, (size_t) errlen, "%s: no safetensors", dir); free(v); return -1; }
     qsort(v, (size_t) n, sizeof(char*), name_cmp);
@@ -219,6 +231,11 @@ int ns_open(NsModel* m, const char* dir, char* err, int errlen) {
                 goto done;
             }
             if (add(m, m, refs, nr, base, logical, NS_TCQ, pv[0] | pv[1] << 8 | pv[2] << 16, S, R, pv[3], err, errlen)) { free(refs); goto done; }
+        } else if (ends(nm, ".weight_scale") && !strcmp(e->dtype, "U8")) {   // MXFP4: NAME.weight U8 [rows, cols / 2]
+            snprintf(base, sizeof base, "%.*s", (int) (L - 13), nm);
+            snprintf(logical, sizeof logical, "%s.weight", base);
+            if (e->ndim != 2 || dims(e, 1, &S, &R, &C)) { snprintf(err, (size_t) errlen, "%s: bad shape", nm); free(refs); goto done; }
+            if (add(m, m, refs, nr, base, logical, NS_MXFP4, 0, S, R, C * 32, err, errlen)) { free(refs); goto done; }
         } else if (ends(nm, ".seeds") || ends(nm, ".scales")) {
             const int seeds = ends(nm, ".seeds");
             snprintf(base, sizeof base, "%.*s", (int) (L - (seeds ? 6 : 7)), nm);

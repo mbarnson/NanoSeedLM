@@ -243,3 +243,50 @@ int tc_parse_qwen(const char* text, const Json* tools, char** visible, Json** ca
     *calls = out;
     return 0;
 }
+
+// Mistral v13+: "[TOOL_CALLS]NAME[ARGS]{json}" one or more times.  Text before the first call is the visible content.
+int tc_parse_mistral(const char* text, const Json* tools, char** visible, Json** calls, char* err, int errlen) {
+    (void) tools;
+    Buf vis = {0};
+    buf_puts(&vis, "");
+    Json* out = json_new(J_ARR);
+    const char* first = strstr(text, "[TOOL_CALLS]");
+    if (!first) {
+        buf_puts(&vis, text);
+        *visible = buf_take(&vis);
+        *calls = out;
+        return 0;
+    }
+    buf_put(&vis, text, (size_t) (first - text));
+    for (const char* st = first; st;) {
+        const char* body = st + 12;   // "[TOOL_CALLS]"
+        const char* next = strstr(body, "[TOOL_CALLS]");
+        const char* end = next ? next : body + strlen(body);
+        const char* args = strstr(body, "[ARGS]");
+        if (!args || args >= end) {
+            fail(err, errlen, "tool call is missing [ARGS]");
+            free(vis.p);
+            json_free(out);
+            return -1;
+        }
+        char* name = dup_trim(body, args);
+        const char* aj = args + 6;   // "[ARGS]"
+        while (aj < end && isspace((unsigned char) *aj)) ++aj;
+        while (end > aj && isspace((unsigned char) end[-1])) --end;
+        Json* a = json_parse(aj, (size_t) (end - aj), err, errlen);
+        if (!a || a->t != J_OBJ) {
+            json_free(a);
+            free(name);
+            free(vis.p);
+            json_free(out);
+            fail(err, errlen, "tool call arguments are not a JSON object");
+            return -1;
+        }
+        json_push(out, make_call(name, a));
+        free(name);
+        st = next;
+    }
+    *visible = buf_take(&vis);
+    *calls = out;
+    return 0;
+}

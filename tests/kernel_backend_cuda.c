@@ -6,6 +6,7 @@
 
 #include "kernel_backend.h"
 #include "kernels_cuda.h"
+#include "kernels_ml5_cuda.h"
 #include "kernels_qwen4.h"
 #include "kvq.h"
 #include "lfsr.h"
@@ -78,6 +79,10 @@ static void slices(const KtWeight* w, WSlice* out, const uint32_t** G) {
         memset(o, 0, sizeof *o);
         switch (w->fmt) {
         case MF_BF16: o->p[0] = W + s * rk * 2; break;
+        case MF_MXFP4:
+            o->p[0] = W + s * rk / 2;
+            o->p[1] = S + s * rk / 32;
+            break;
         case MF_TCQ: {   // words [R][row_words], BF16 scales [R][K / T] a slice
             const int L = w->group & 255, KB = w->group >> 8 & 255, T = w->group >> 16;
             o->p[0] = W + (size_t) s * w->R * nslm_tq_row_words(w->K, T, L, KB) * 4;
@@ -111,7 +116,22 @@ int kt_mv(const KtWeight* w, int T, int add, const float* x, float* y) {
     kc_mv(0, w->fmt, ws[0], w->K, w->R, (const float*) dev(x, sizeof(float) * (size_t) T * w->K), w->K, dy, w->R, T, add, G);
     return done("kc_mv", y, dy, yn);
 }
+static int ml5_experts(const KtWeight* w, int P, int xdiv, const int32_t* pairs, const MmTile* tiles, int nt,
+                       const float* x, float* y) {
+    WSlice* ws = malloc(sizeof(*ws) * w->S);
+    if (!ws) return -1;
+    const uint32_t* unused;
+    slices(w, ws, &unused);
+    size_t bytes = (size_t) P * w->R * sizeof(float);
+    float* dy = dev(NULL, bytes);
+    kc_ml5_mxfp4(0, dev(ws, sizeof(*ws) * w->S), w->K, w->R,
+                 dev(x, (size_t) ((P + xdiv - 1) / xdiv) * w->K * sizeof(float)), dy, xdiv,
+                 dev(pairs, P * sizeof(*pairs)), tiles ? dev(tiles, nt * sizeof(*tiles)) : NULL, tiles ? nt : P);
+    free(ws);
+    return done("kc_ml5_mxfp4", y, dy, bytes);
+}
 int kt_mv_sel(const KtWeight* w, int P, int xdiv, const int32_t* sel, const float* x, float* y) {
+    if (w->fmt == MF_MXFP4) return ml5_experts(w, P, xdiv, sel, NULL, 0, x, y);
     WSlice ws[8];
     const uint32_t* G;
     slices(w, ws, &G);
@@ -156,6 +176,7 @@ int kt_mm(const KtWeight* w, int T, const float* x, float* y) {
 }
 int kt_mm_grouped(const KtWeight* w, int P, int xdiv, const int32_t* perm, const MmTile* tiles, int nt, const float* x,
                   float* y) {
+    if (w->fmt == MF_MXFP4) return ml5_experts(w, P, xdiv, perm, tiles, nt, x, y);
     WSlice ws[8];
     const uint32_t* G;
     slices(w, ws, &G);
@@ -381,7 +402,7 @@ int kt_mla_prefill(MlaArgs a, const float* q, const float* qr, const uint16_t* K
     return done("kc_mla_prefill", o, dout, qn);
 }
 
-int kt_has_fmt(int fmt) { return (fmt >= MF_BF16 && fmt <= MF_SEED4P4) || fmt == MF_TCQ; }   // no SEED6P8 kernels yet; TCQ: gathers only
+int kt_has_fmt(int fmt) { return (fmt >= MF_BF16 && fmt <= MF_SEED4P4) || fmt == MF_TCQ || fmt == MF_MXFP4; }
 int kt_embed_seed(const KtWeight* w, const int32_t* ids, int n, float* x) { (void) w; (void) ids; (void) n; (void) x; return 1; }
 int kt_embed(int fmt, const uint16_t* E, const uint32_t* q8, const uint16_t* s8, const uint16_t* b8, int V, int d,
              const int32_t* ids, int n, float* x) {
@@ -673,3 +694,77 @@ int kt_q4_attend(const Qwen4Cfg* c, const float* q, const float* K, const float*
     return done("kq4_attend", o, dout, 4 * no);
 }
 
+// Mistral Large 5
+int kt_ml5_gdp(const Ml5Cfg* c, const Ml5GdpW* w, const float* raw, const float* z, const float* a, const float* b, int ld,
+               float* conv, float* S, float* y, int T) {
+    int H = c->g_heads, hd = H * c->g_dv, C = ml5_cfg_gdp_conv(c);
+    size_t nc = 4 * ml5_gdp_conv_len(c), ns = 4 * ml5_gdp_state_len(c), ny = 4 * (size_t) hd * T;
+    Ml5GdpW dw = {dev(w->conv_w, 4 * (size_t) C * c->g_conv), dev(w->A_log, 4 * H),
+                  dev(w->dt_bias, 4 * H), dev(w->norm_w, 4 * hd)};
+    float *dc = dev(conv, nc), *ds = dev(S, ns), *dy = dev(NULL, ny);
+    size_t gap = (size_t) (T - 1) * ld;
+    kc_ml5_gdp(0, c, &dw, dev(raw, 4 * (gap + C)), dev(z, 4 * (gap + hd)), dev(a, 4 * (gap + H)),
+                dev(b, 4 * (gap + H * c->g_hh)), ld, dc, ds, dy, T, 0);
+    if (fetch("gdp conv", conv, dc, nc) || fetch("gdp state", S, ds, ns)) return -1;
+    return done("gdp", y, dy, ny);
+}
+
+int kt_ml5_wide(const Ml5Cfg* c, float* S, const float* u, const float* write_logit, const float* retention_logit,
+                const float* r0, const float* w0, float* x0, const float* r1, const float* w1, float* x1, int T) {
+    size_t d = 4 * (size_t) c->d, x = d * T, r = 4 * (size_t) c->streams;
+    float *ds = dev(S, x * c->streams), *dx0 = dev(NULL, x), *dx1 = r1 ? dev(NULL, x) : NULL;
+    kc_ml5_wide(0, c, ds, u ? dev(u, x) : NULL, u ? dev(write_logit, r) : NULL, u ? dev(retention_logit, r) : NULL,
+                 dev(r0, r), dev(w0, d), dx0,
+                 r1 ? dev(r1, r) : NULL, r1 ? dev(w1, d) : NULL, dx1, T);
+    if (fetch("wide S", S, ds, x * c->streams) || (r1 && fetch("wide x1", x1, dx1, x))) return -1;
+    return done("wide", x0, dx0, x);
+}
+
+int kt_ml5_route(const Ml5Cfg* c, const float* logits, const float* bias, int32_t* ids, float* wt, int T) {
+    size_t n = 4 * (size_t) T * c->top_k, e = 4 * (size_t) c->n_exp;
+    int32_t* di = dev(NULL, n);
+    float* dw = dev(NULL, n);
+    kc_ml5_route(0, c, dev(logits, e * T), dev(bias, e), di, dw, T);
+    if (fetch("route ids", ids, di, n)) return -1;
+    return done("route", wt, dw, n);
+}
+
+int kt_ml5_crelu2(float* x, int n, float clamp) {
+    float* dx = dev(x, 4 * (size_t) n);
+    kc_ml5_crelu2(0, dx, n, clamp);
+    return done("crelu2", x, dx, 4 * (size_t) n);
+}
+
+int kt_ml5_resnorm(float* x, const float* u, int n, const float* w, float eps, float* y, int T) {
+    size_t row = sizeof(float) * (size_t) n, size = row*T;
+    float *dx = dev(x, size), *dy = dev(NULL, size);
+    kc_ml5_resnorm(0, dx, u ? dev(u, size) : NULL, dev(w, row), dy, n, T, eps);
+    if (fetch("residual", x, dx, size)) return -1;
+    return done("resnorm", y, dy, size);
+}
+
+int kt_ml5_layernorm(const float* x, int n, const float* w, const float* b, float eps, float* y, int T) {
+    size_t size = sizeof(float) * n;
+    float* dy = dev(NULL, size * T);
+    kc_ml5_layernorm(0, dev(x, size * T), n, dev(w, size), dev(b, size), eps, dy, T);
+    return done("layernorm", y, dy, size * T);
+}
+
+int kt_ml5_ix(const Ml5Cfg* c, const float* iq, const float* w, const float* IK, int npos, int pos0, int32_t* sel, int32_t* nsel, int T) {
+    size_t h = 4 * (size_t) c->ix_heads * T, k = 4 * (size_t) c->ix_topk * T;
+    int32_t *ds = dev(NULL, k), *dn = dev(NULL, 4 * T);
+    float* scratch = pos0 + T > c->ix_topk ? dev(NULL, 4 * (size_t) npos * T) : NULL;
+    kc_ml5_ix(0, c, dev(iq, h * c->ix_dim), dev(w, h), dev(IK, 4 * (size_t) npos * c->ix_dim),
+               npos, pos0, ds, dn, T, scratch);
+    if (fetch("ix nsel", nsel, dn, 4 * T)) return -1;
+    return done("ix", sel, ds, k);
+}
+
+int kt_ml5_attend(const Ml5Cfg* c, const float* q, const uint16_t* K, const uint16_t* V, int npos, int pos0, const int32_t* sel,
+                  const int32_t* nsel, float* o, int T) {
+    size_t width = (size_t) c->head_dim, kv = 2 * width * c->n_kv * npos, bytes = 4 * width * c->n_head * T;
+    float* dy = dev(NULL, bytes);
+    kc_ml5_attend(0, c, dev(q, bytes), dev(K, kv), dev(V, kv), pos0,
+                   sel ? dev(sel, 4 * (size_t) T * c->ix_topk) : NULL, nsel ? dev(nsel, 4 * T) : NULL, dy, T);
+    return done("attend", o, dy, bytes);
+}

@@ -42,6 +42,8 @@ Facts to look up.
 
 Work that is not done yet, with its gates and hypotheses.
 
+- [2026-12-17: NemoChonk-Nano at base weights](plans/2026-12-17-nemochonk-nano.md): draft. Mistral's 95B MoE with
+  MXFP4 experts in the Metal engine, then CUDA. Gated DeltaProduct, sparse MQA, a latent MoE and 3 residual streams.
 - [2026-11-04: SeedLM packs for Qwen3.8-Flash-Next](plans/2026-11-04-qwen38-flash-next.md): steps, gates, costs and
   the PLE table choice, for a PC with a 16 GB GPU.
 - [2026-11-04: MTP drafts in the CUDA engine](plans/2026-11-04-qwen38-mtp.md): draft. The model's MTP head drafts
@@ -68,6 +70,16 @@ Work that is not done yet, with its gates and hypotheses.
 
 Dated measurements. Each page gives the result, its status, the setup and the data.
 
+- [2026-12-17 NemoChonk-Nano CUDA expert staging](results/2026-12-17-ml5-cuda-staging.md)
+  compares one and four CPU threads for the first pass and an immediate repeat on the RTX 4080.
+- [2026-12-17: NemoChonk-Nano, the Metal engine and the prompt 2 near tie](results/2026-12-17-ml5-metal-engine.md):
+  mean KL 5.2e-5 over 421 positions, same greedy text on 2 prompts, and a router near tie at layer 12.
+- [2026-12-17: NemoChonk-Nano, the tekken tokenizer and the v15 chat template](results/2026-12-17-ml5-tokenizer-and-v15-template.md):
+  the tokenizer and template match mistral-common, and `nslm-chat` and `nslm-serve` answer the real model.
+- [2026-12-17: NemoChonk-Nano, Mistral's vLLM fork against our golden](results/2026-12-17-ml5-vllm-reference.md): the
+  top token agrees at 96.4% (98.1% with vLLM's MXFP8 weights); each remaining difference is a near tie.
+- [2026-12-17: NemoChonk-Nano, the golden and the C reference](results/2026-12-17-ml5-golden-and-reference.md): the torch
+  golden has an NLL of 1.34 nats on English, and the C reference matches it to a KL below 1e-9.
 - [2026-11-06: MTP drafts in nslm-serve, with sampling](plans/2026-11-06-serve-drafts.md): draft. Speculative sampling with
   the MTP head's drafts, so the server drafts at any temperature with its sampler's distribution.
 - [2026-11-06: An nslm-serve that a stranger cannot use](plans/2026-11-06-server-hardening.md): done for v0.1.1. An API key

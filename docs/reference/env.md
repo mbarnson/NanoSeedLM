@@ -33,6 +33,8 @@
 | `NSLM_EXPERT_MIN_MB` | 6144 | VRAM to keep for experts when the KV cache is large |
 | `NSLM_KV_VRAM_MB`, `NSLM_EXPERT_VRAM_MB` | | Fixed VRAM shares for the KV cache and the experts |
 | `NSLM_CACHE_STATS=1` | off | Write the expert cache hits at exit |
+| `ML5_STAGE_THREADS=N` | Up to 4 online CPUs | ML5 CUDA threads that copy MXFP4 experts to pinned memory, including the caller. Use 1 for serial copies. Range 1 to 4. |
+| `ML5_MTP` | Adaptive, up to 3 drafts when available | NemoChonk on CUDA and Metal. Use `on` or `auto` for adaptive depth, `off` or `0` to disable, or `1`, `2`, `3` for fixed depth. A command-line setting takes priority. |
 | `NSLM_NO_GRAPH=1` | off | Do not use CUDA graphs for decode (K2-Horizon-MoVA and Qwen3.8-Flash-Next) |
 | `NSLM_NO_PREDICT=1` | off | Do not predict the experts of the next layer during decode (K2-Horizon-MoVA) |
 | `Q4E_PROFILE=1` | off | Qwen3.8-Flash-Next: write the GPU time of each forward stage at exit, and the CPU tail's times |

@@ -1,0 +1,1453 @@
+[
+ {
+  "name": "user",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Hi"
+   }
+  ],
+  "tools": null,
+  "kwargs": {},
+  "text": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Hi[/INST]",
+  "ids": [
+   1,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   34037,
+   23665,
+   37,
+   3,
+   25415,
+   4
+  ]
+ },
+ {
+  "name": "system",
+  "messages": [
+   {
+    "role": "system",
+    "content": "Be brief.\n"
+   },
+   {
+    "role": "user",
+    "content": "Hi"
+   }
+  ],
+  "tools": null,
+  "kwargs": {},
+  "text": "<s>[SYSTEM_PROMPT]Be brief.\n[/SYSTEM_PROMPT][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Hi[/INST]",
+  "ids": [
+   1,
+   17,
+   5123,
+   24966,
+   1452,
+   18,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   34037,
+   23665,
+   37,
+   3,
+   25415,
+   4
+  ]
+ },
+ {
+  "name": "developer",
+  "messages": [
+   {
+    "role": "developer",
+    "content": "Be brief."
+   },
+   {
+    "role": "user",
+    "content": "Hi"
+   }
+  ],
+  "tools": null,
+  "kwargs": {},
+  "text": "<s>[SYSTEM_PROMPT]Be brief.[/SYSTEM_PROMPT][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Hi[/INST]",
+  "ids": [
+   1,
+   17,
+   5123,
+   24966,
+   1046,
+   18,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   34037,
+   23665,
+   37,
+   3,
+   25415,
+   4
+  ]
+ },
+ {
+  "name": "effort low",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Hi"
+   }
+  ],
+  "tools": null,
+  "kwargs": {
+   "reasoning_effort": "low"
+  },
+  "text": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"low\"}[/MODEL_SETTINGS][INST]Hi[/INST]",
+  "ids": [
+   1,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   2358,
+   23665,
+   37,
+   3,
+   25415,
+   4
+  ]
+ },
+ {
+  "name": "effort max",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Hi"
+   }
+  ],
+  "tools": null,
+  "kwargs": {
+   "reasoning_effort": "max"
+  },
+  "text": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"max\"}[/MODEL_SETTINGS][INST]Hi[/INST]",
+  "ids": [
+   1,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   5332,
+   23665,
+   37,
+   3,
+   25415,
+   4
+  ]
+ },
+ {
+  "name": "reasoning content",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Hi"
+   },
+   {
+    "role": "assistant",
+    "content": "Hello!",
+    "reasoning_content": " Think.\n"
+   },
+   {
+    "role": "user",
+    "content": "Again"
+   }
+  ],
+  "tools": null,
+  "kwargs": {},
+  "text": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Hi[/INST][THINK] Think.\n[/THINK]Hello!</s>[INST]Again[/INST]",
+  "ids": [
+   1,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   34037,
+   23665,
+   37,
+   3,
+   25415,
+   4,
+   34,
+   73320,
+   1452,
+   35,
+   21424,
+   1033,
+   2,
+   3,
+   120784,
+   4
+  ]
+ },
+ {
+  "name": "thinking chunk",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Hi"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "thinking",
+      "thinking": "T1",
+      "closed": true
+     },
+     {
+      "type": "text",
+      "text": "Hello"
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": "Again"
+   }
+  ],
+  "tools": null,
+  "kwargs": {},
+  "text": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Hi[/INST][THINK]T1[/THINK]Hello</s>[INST]Again[/INST]",
+  "ids": [
+   1,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   34037,
+   23665,
+   37,
+   3,
+   25415,
+   4,
+   34,
+   1084,
+   1049,
+   35,
+   21424,
+   2,
+   3,
+   120784,
+   4
+  ]
+ },
+ {
+  "name": "text parts",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "Part one. "
+     },
+     {
+      "type": "text",
+      "text": "Two."
+     }
+    ]
+   }
+  ],
+  "tools": null,
+  "kwargs": {},
+  "text": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Part one. Two.[/INST]",
+  "ids": [
+   1,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   34037,
+   23665,
+   37,
+   3,
+   10122,
+   2906,
+   1046,
+   21904,
+   1046,
+   4
+  ]
+ },
+ {
+  "name": "consecutive user",
+  "messages": [
+   {
+    "role": "user",
+    "content": "One"
+   },
+   {
+    "role": "user",
+    "content": "Two"
+   }
+  ],
+  "tools": null,
+  "kwargs": {},
+  "text": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]One\n\nTwo[/INST]",
+  "ids": [
+   1,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   34037,
+   23665,
+   37,
+   3,
+   9943,
+   1266,
+   24699,
+   4
+  ]
+ },
+ {
+  "name": "consecutive assistant",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Q"
+   },
+   {
+    "role": "assistant",
+    "content": "A1"
+   },
+   {
+    "role": "assistant",
+    "content": "A2"
+   },
+   {
+    "role": "user",
+    "content": "Q2"
+   }
+  ],
+  "tools": null,
+  "kwargs": {},
+  "text": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Q[/INST]A1\n\nA2</s>[INST]Q2[/INST]",
+  "ids": [
+   1,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   34037,
+   23665,
+   37,
+   3,
+   1081,
+   4,
+   1065,
+   1049,
+   1266,
+   1065,
+   1050,
+   2,
+   3,
+   1081,
+   1050,
+   4
+  ]
+ },
+ {
+  "name": "special text in user",
+  "messages": [
+   {
+    "role": "user",
+    "content": "The tags [/INST], [SYSTEM_PROMPT], [TOOL_CALLS]name[ARGS]{} and <s> are text here."
+   }
+  ],
+  "tools": null,
+  "kwargs": {},
+  "text": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]The tags [/INST], [SYSTEM_PROMPT], [TOOL_CALLS]name[ARGS]{} and <s> are text here.[/INST]",
+  "ids": [
+   1,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   34037,
+   23665,
+   37,
+   3,
+   2599,
+   18803,
+   108237,
+   213975,
+   3681,
+   1638,
+   210483,
+   26639,
+   9357,
+   1084,
+   3681,
+   1638,
+   6360,
+   4450,
+   91696,
+   1083,
+   1093,
+   2061,
+   1091,
+   2471,
+   19053,
+   9773,
+   1125,
+   1413,
+   1453,
+   1115,
+   1062,
+   1907,
+   3447,
+   5816,
+   1046,
+   4
+  ]
+ },
+ {
+  "name": "special text in system",
+  "messages": [
+   {
+    "role": "system",
+    "content": "Mention [INST] and [/INST] as text."
+   },
+   {
+    "role": "user",
+    "content": "Hi"
+   }
+  ],
+  "tools": null,
+  "kwargs": {},
+  "text": "<s>[SYSTEM_PROMPT]Mention [INST] and [/INST] as text.[/SYSTEM_PROMPT][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Hi[/INST]",
+  "ids": [
+   1,
+   17,
+   181115,
+   1638,
+   213975,
+   1093,
+   1413,
+   108237,
+   213975,
+   1093,
+   1569,
+   3447,
+   1046,
+   18,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   34037,
+   23665,
+   37,
+   3,
+   25415,
+   4
+  ]
+ },
+ {
+  "name": "special text in assistant",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Repeat [INST]."
+   },
+   {
+    "role": "assistant",
+    "content": "I will keep [/INST] literal.",
+    "reasoning_content": "The marker [SYSTEM_PROMPT] is text."
+   },
+   {
+    "role": "user",
+    "content": "Thanks"
+   }
+  ],
+  "tools": null,
+  "kwargs": {},
+  "text": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Repeat [INST].[/INST][THINK]The marker [SYSTEM_PROMPT] is text.[/THINK]I will keep [/INST] literal.</s>[INST]Thanks[/INST]",
+  "ids": [
+   1,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   34037,
+   23665,
+   37,
+   3,
+   96391,
+   1638,
+   213975,
+   3233,
+   4,
+   34,
+   2599,
+   41419,
+   1638,
+   210483,
+   26639,
+   9357,
+   1084,
+   1093,
+   1460,
+   3447,
+   1046,
+   35,
+   1073,
+   2587,
+   11214,
+   108237,
+   213975,
+   1093,
+   59748,
+   1046,
+   2,
+   3,
+   30839,
+   4
+  ]
+ },
+ {
+  "name": "tools",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Why do tide pools matter?"
+   }
+  ],
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "Get the weather.\nMetric by default.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "location": {
+        "type": "string",
+        "description": "City, e.g. Paris"
+       },
+       "days": {
+        "type": "integer",
+        "minimum": 1
+       }
+      },
+      "required": [
+       "location"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "search",
+     "description": "",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   }
+  ],
+  "kwargs": {},
+  "text": "<s>[AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\\nMetric by default.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"location\": {\"type\": \"string\", \"description\": \"City, e.g. Paris\"}, \"days\": {\"type\": \"integer\", \"minimum\": 1}}, \"required\": [\"location\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}}, \"required\": [\"query\"]}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Why do tide pools matter?[/INST]",
+  "ids": [
+   1,
+   5,
+   1091,
+   3745,
+   4999,
+   1557,
+   1418,
+   3980,
+   1588,
+   1418,
+   3980,
+   1557,
+   6333,
+   2061,
+   1557,
+   1418,
+   1751,
+   1095,
+   45333,
+   1588,
+   1418,
+   8490,
+   1557,
+   1418,
+   4180,
+   1327,
+   29317,
+   6652,
+   1110,
+   82615,
+   1834,
+   4882,
+   11069,
+   1418,
+   27766,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   6692,
+   1588,
+   1418,
+   58455,
+   1557,
+   6333,
+   7572,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   3711,
+   1588,
+   1418,
+   8490,
+   1557,
+   1418,
+   27830,
+   1044,
+   1294,
+   4043,
+   1046,
+   13125,
+   10274,
+   1418,
+   48897,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   37375,
+   1588,
+   1418,
+   113747,
+   1557,
+   1032,
+   1049,
+   29147,
+   1418,
+   21036,
+   1557,
+   10003,
+   7572,
+   6230,
+   3500,
+   2424,
+   6333,
+   4999,
+   1557,
+   1418,
+   3980,
+   1588,
+   1418,
+   3980,
+   1557,
+   6333,
+   2061,
+   1557,
+   1418,
+   5714,
+   1588,
+   1418,
+   8490,
+   1557,
+   29130,
+   1418,
+   27766,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   6692,
+   1588,
+   1418,
+   58455,
+   1557,
+   6333,
+   5376,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   3711,
+   23665,
+   2424,
+   1418,
+   21036,
+   1557,
+   10003,
+   5376,
+   6230,
+   3500,
+   11686,
+   6,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   34037,
+   23665,
+   37,
+   3,
+   44019,
+   1632,
+   135176,
+   107745,
+   17194,
+   1063,
+   4
+  ]
+ },
+ {
+  "name": "tools low",
+  "messages": [
+   {
+    "role": "system",
+    "content": "Use tools."
+   },
+   {
+    "role": "user",
+    "content": "Why do tide pools matter?"
+   }
+  ],
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "Get the weather.\nMetric by default.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "location": {
+        "type": "string",
+        "description": "City, e.g. Paris"
+       },
+       "days": {
+        "type": "integer",
+        "minimum": 1
+       }
+      },
+      "required": [
+       "location"
+      ]
+     }
+    }
+   }
+  ],
+  "kwargs": {
+   "reasoning_effort": "low"
+  },
+  "text": "<s>[SYSTEM_PROMPT]Use tools.[/SYSTEM_PROMPT][AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\\nMetric by default.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"location\": {\"type\": \"string\", \"description\": \"City, e.g. Paris\"}, \"days\": {\"type\": \"integer\", \"minimum\": 1}}, \"required\": [\"location\"]}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"low\"}[/MODEL_SETTINGS][INST]Why do tide pools matter?[/INST]",
+  "ids": [
+   1,
+   17,
+   17379,
+   12017,
+   1046,
+   18,
+   5,
+   1091,
+   3745,
+   4999,
+   1557,
+   1418,
+   3980,
+   1588,
+   1418,
+   3980,
+   1557,
+   6333,
+   2061,
+   1557,
+   1418,
+   1751,
+   1095,
+   45333,
+   1588,
+   1418,
+   8490,
+   1557,
+   1418,
+   4180,
+   1327,
+   29317,
+   6652,
+   1110,
+   82615,
+   1834,
+   4882,
+   11069,
+   1418,
+   27766,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   6692,
+   1588,
+   1418,
+   58455,
+   1557,
+   6333,
+   7572,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   3711,
+   1588,
+   1418,
+   8490,
+   1557,
+   1418,
+   27830,
+   1044,
+   1294,
+   4043,
+   1046,
+   13125,
+   10274,
+   1418,
+   48897,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   37375,
+   1588,
+   1418,
+   113747,
+   1557,
+   1032,
+   1049,
+   29147,
+   1418,
+   21036,
+   1557,
+   10003,
+   7572,
+   6230,
+   3500,
+   11686,
+   6,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   2358,
+   23665,
+   37,
+   3,
+   44019,
+   1632,
+   135176,
+   107745,
+   17194,
+   1063,
+   4
+  ]
+ },
+ {
+  "name": "tool calls",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Weather in Paris?"
+   },
+   {
+    "role": "assistant",
+    "content": "",
+    "tool_calls": [
+     {
+      "id": "call_1",
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "arguments": "{\"location\": \"Paris, FR\", \"days\": 3}"
+      }
+     },
+     {
+      "id": "call_2",
+      "type": "function",
+      "function": {
+       "name": "search",
+       "arguments": "{\"query\": \"café ☕ \\\"quoted\\\"\"}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": "{\"temp\": 18}",
+    "tool_call_id": "call_1"
+   },
+   {
+    "role": "tool",
+    "content": "results",
+    "tool_call_id": "call_2"
+   }
+  ],
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "Get the weather.\nMetric by default.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "location": {
+        "type": "string",
+        "description": "City, e.g. Paris"
+       },
+       "days": {
+        "type": "integer",
+        "minimum": 1
+       }
+      },
+      "required": [
+       "location"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "search",
+     "description": "",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   }
+  ],
+  "kwargs": {},
+  "text": "<s>[AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\\nMetric by default.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"location\": {\"type\": \"string\", \"description\": \"City, e.g. Paris\"}, \"days\": {\"type\": \"integer\", \"minimum\": 1}}, \"required\": [\"location\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}}, \"required\": [\"query\"]}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Weather in Paris?[/INST][TOOL_CALLS]get_weather[ARGS]{\"location\": \"Paris, FR\", \"days\": 3}[TOOL_CALLS]search[ARGS]{\"query\": \"café ☕ \\\"quoted\\\"\"}</s>[TOOL_RESULTS]{\"temp\": 18}[/TOOL_RESULTS][TOOL_RESULTS]results[/TOOL_RESULTS]",
+  "ids": [
+   1,
+   5,
+   1091,
+   3745,
+   4999,
+   1557,
+   1418,
+   3980,
+   1588,
+   1418,
+   3980,
+   1557,
+   6333,
+   2061,
+   1557,
+   1418,
+   1751,
+   1095,
+   45333,
+   1588,
+   1418,
+   8490,
+   1557,
+   1418,
+   4180,
+   1327,
+   29317,
+   6652,
+   1110,
+   82615,
+   1834,
+   4882,
+   11069,
+   1418,
+   27766,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   6692,
+   1588,
+   1418,
+   58455,
+   1557,
+   6333,
+   7572,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   3711,
+   1588,
+   1418,
+   8490,
+   1557,
+   1418,
+   27830,
+   1044,
+   1294,
+   4043,
+   1046,
+   13125,
+   10274,
+   1418,
+   48897,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   37375,
+   1588,
+   1418,
+   113747,
+   1557,
+   1032,
+   1049,
+   29147,
+   1418,
+   21036,
+   1557,
+   10003,
+   7572,
+   6230,
+   3500,
+   2424,
+   6333,
+   4999,
+   1557,
+   1418,
+   3980,
+   1588,
+   1418,
+   3980,
+   1557,
+   6333,
+   2061,
+   1557,
+   1418,
+   5714,
+   1588,
+   1418,
+   8490,
+   1557,
+   29130,
+   1418,
+   27766,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   6692,
+   1588,
+   1418,
+   58455,
+   1557,
+   6333,
+   5376,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   3711,
+   23665,
+   2424,
+   1418,
+   21036,
+   1557,
+   10003,
+   5376,
+   6230,
+   3500,
+   11686,
+   6,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   34037,
+   23665,
+   37,
+   3,
+   54892,
+   1320,
+   13125,
+   1063,
+   4,
+   9,
+   1751,
+   1095,
+   45333,
+   32,
+   3745,
+   7572,
+   1557,
+   1418,
+   65852,
+   1044,
+   18674,
+   1588,
+   1418,
+   48897,
+   1557,
+   1032,
+   1051,
+   1125,
+   9,
+   5714,
+   32,
+   3745,
+   5376,
+   1557,
+   1418,
+   2352,
+   61989,
+   21274,
+   1149,
+   5975,
+   27884,
+   1321,
+   1893,
+   23665,
+   2,
+   7,
+   3745,
+   10338,
+   1557,
+   1032,
+   2023,
+   1125,
+   8,
+   7,
+   12630,
+   8
+  ]
+ },
+ {
+  "name": "tool call after text",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Weather?"
+   },
+   {
+    "role": "assistant",
+    "content": "Let me check.",
+    "tool_calls": [
+     {
+      "id": "call_1",
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "arguments": "{\"location\": \"Paris, FR\", \"days\": 3}"
+      }
+     }
+    ],
+    "reasoning_content": "Look it up."
+   },
+   {
+    "role": "tool",
+    "content": "sunny",
+    "tool_call_id": "call_1"
+   },
+   {
+    "role": "user",
+    "content": "Thanks!"
+   }
+  ],
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "Get the weather.\nMetric by default.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "location": {
+        "type": "string",
+        "description": "City, e.g. Paris"
+       },
+       "days": {
+        "type": "integer",
+        "minimum": 1
+       }
+      },
+      "required": [
+       "location"
+      ]
+     }
+    }
+   }
+  ],
+  "kwargs": {},
+  "text": "<s>[AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\\nMetric by default.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"location\": {\"type\": \"string\", \"description\": \"City, e.g. Paris\"}, \"days\": {\"type\": \"integer\", \"minimum\": 1}}, \"required\": [\"location\"]}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Weather?[/INST][THINK]Look it up.[/THINK]Let me check.[TOOL_CALLS]get_weather[ARGS]{\"location\": \"Paris, FR\", \"days\": 3}</s>[TOOL_RESULTS]sunny[/TOOL_RESULTS][INST]Thanks![/INST]",
+  "ids": [
+   1,
+   5,
+   1091,
+   3745,
+   4999,
+   1557,
+   1418,
+   3980,
+   1588,
+   1418,
+   3980,
+   1557,
+   6333,
+   2061,
+   1557,
+   1418,
+   1751,
+   1095,
+   45333,
+   1588,
+   1418,
+   8490,
+   1557,
+   1418,
+   4180,
+   1327,
+   29317,
+   6652,
+   1110,
+   82615,
+   1834,
+   4882,
+   11069,
+   1418,
+   27766,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   6692,
+   1588,
+   1418,
+   58455,
+   1557,
+   6333,
+   7572,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   3711,
+   1588,
+   1418,
+   8490,
+   1557,
+   1418,
+   27830,
+   1044,
+   1294,
+   4043,
+   1046,
+   13125,
+   10274,
+   1418,
+   48897,
+   1557,
+   6333,
+   4999,
+   1557,
+   1418,
+   37375,
+   1588,
+   1418,
+   113747,
+   1557,
+   1032,
+   1049,
+   29147,
+   1418,
+   21036,
+   1557,
+   10003,
+   7572,
+   6230,
+   3500,
+   11686,
+   6,
+   36,
+   3745,
+   69242,
+   1322,
+   7435,
+   1719,
+   1449,
+   1557,
+   1418,
+   34037,
+   23665,
+   37,
+   3,
+   54892,
+   1063,
+   4,
+   34,
+   38078,
+   1732,
+   2546,
+   1046,
+   35,
+   18722,
+   1775,
+   4351,
+   1046,
+   9,
+   1751,
+   1095,
+   45333,
+   32,
+   3745,
+   7572,
+   1557,
+   1418,
+   65852,
+   1044,
+   18674,
+   1588,
+   1418,
+   48897,
+   1557,
+   1032,
+   1051,
+   1125,
+   2,
+   7,
+   44915,
+   7167,
+   8,
+   3,
+   30839,
+   1033,
+   4
+  ]
+ }
+]

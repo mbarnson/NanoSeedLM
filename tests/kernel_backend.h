@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "kernels_moe.metal"   // MF_*, MvArgs, MmArgs, MmTile, RouterArgs, AttnArgs, RowInfo, MV_MAXT
+#include "ml5_ops.h"
 #include "qwen4_ops.h"
 
 #ifdef __cplusplus
@@ -170,6 +171,33 @@ int kt_q4_qsa(const Qwen4Cfg* c, const float* raw, const float* w, int nb, float
 // qwen4_attend for rows at positions pos0 + t over caches of npos positions
 int kt_q4_attend(const Qwen4Cfg* c, const float* q, const float* K, const float* V, int npos, int pos0, const int32_t* sel,
                  const int32_t* nsel, float* o, int T);
+
+// ---- Mistral Large 5 (nslm/ml5_ops.h; plan nemochonk-nano NC4, tests/test_ml5_kernels.c).  1 where a backend lacks
+// them.  The routed experts' MXFP4 weights go through kt_mv_sel and kt_mm_grouped with fmt MF_MXFP4: KtWeight w = the
+// E2M1 codes ([S][R][K / 2] bytes, the even element in the low nibble), s = the E8M0 exponents ([S][R][K / 32] bytes).
+// T tokens through ml5_gdp_token, the rows of raw, z, a and b ld floats apart (one GEMM's columns): conv and S updated
+int kt_ml5_gdp(const Ml5Cfg* c, const Ml5GdpW* w, const float* raw, const float* z, const float* a, const float* b, int ld,
+               float* conv, float* S, float* y, int T);
+// A block boundary, for each row t of S [T][streams][d]: when u is not NULL, ml5_write of u[t] with write_logit and
+// retention_logit; then x0[t] = ml5_rmsnorm(ml5_read(S[t], r0), w0, eps) and, when r1 is not NULL, x1[t] the same with
+// r1 and w1 (the mixer's and the shortcut's reads)
+int kt_ml5_wide(const Ml5Cfg* c, float* S, const float* u, const float* write_logit, const float* retention_logit,
+                const float* r0, const float* w0, float* x0, const float* r1, const float* w1, float* x1, int T);
+// ml5_route of logits[T][n_exp] (f32) with bias[n_exp] into ids, wt [T][top_k]
+int kt_ml5_route(const Ml5Cfg* c, const float* logits, const float* bias, int32_t* ids, float* wt, int T);
+// ml5_crelu2 of n values in place
+int kt_ml5_crelu2(float* x, int n, float clamp);
+// Residual addition (optional, in place) followed by a row RMSNorm into y.
+int kt_ml5_resnorm(float* x, const float* u, int n, const float* w, float eps, float* y, int T);
+// ml5_layernorm of T rows of n values (the indexer's two LayerNorms)
+int kt_ml5_layernorm(const float* x, int n, const float* w, const float* b, float eps, float* y, int T);
+// ml5_ix_select for the rows at positions pos0 + t (iq[t][ix_heads][ix_dim], w[t][ix_heads]) over keys IK[npos][ix_dim]
+// (row t sees keys 0 .. pos0 + t): sel[t][ix_topk] in ascending order and nsel[t] (0: every key)
+int kt_ml5_ix(const Ml5Cfg* c, const float* iq, const float* w, const float* IK, int npos, int pos0, int32_t* sel, int32_t* nsel, int T);
+// ml5_attend for the rows at positions pos0 + t, q[t][n_head][head_dim], over BF16 caches K, V [npos][n_kv][head_dim]:
+// row t over keys 0 .. pos0 + t when nsel[t] is 0 (or nsel is NULL), else over the nsel[t] keys of sel[t][ix_topk]
+int kt_ml5_attend(const Ml5Cfg* c, const float* q, const uint16_t* K, const uint16_t* V, int npos, int pos0, const int32_t* sel,
+                  const int32_t* nsel, float* o, int T);
 
 #ifdef __cplusplus
 }

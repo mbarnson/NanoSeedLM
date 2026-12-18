@@ -108,6 +108,62 @@ static int map_get(const Map* m, const char* k, size_t n, int32_t* v) {
     return 1;
 }
 
+// byte string -> id for tekken: the merge lookup is the token's bytes, not an HF merge pair
+typedef struct {
+    char** key;
+    uint32_t* klen;
+    int32_t* val;
+    uint32_t cap, n;
+} BMap;
+static void bmap_init(BMap* m, uint32_t want) {
+    m->cap = 1024;
+    while (m->cap < want * 2) m->cap *= 2;
+    m->key = (char**) calloc(m->cap, sizeof(char*));
+    m->klen = (uint32_t*) calloc(m->cap, sizeof(uint32_t));
+    m->val = (int32_t*) calloc(m->cap, sizeof(int32_t));
+    m->n = 0;
+}
+static void bmap_free(BMap* m) {
+    if (!m->key) return;
+    for (uint32_t i = 0; i < m->cap; ++i) free(m->key[i]);
+    free(m->key); free(m->klen); free(m->val);
+    memset(m, 0, sizeof *m);
+}
+static int32_t* bmap_slot(BMap* m, const char* k, size_t n, int insert) {
+    uint32_t i = fnv(k, n) & (m->cap - 1);
+    for (;; i = (i + 1) & (m->cap - 1)) {
+        if (!m->key[i]) break;
+        if (m->klen[i] == n && !memcmp(m->key[i], k, n)) return &m->val[i];
+    }
+    if (!insert) return NULL;
+    if (2 * (m->n + 1) > m->cap) {
+        BMap g;
+        bmap_init(&g, m->cap);
+        for (uint32_t j = 0; j < m->cap; ++j)
+            if (m->key[j]) {
+                uint32_t q = fnv(m->key[j], m->klen[j]) & (g.cap - 1);
+                while (g.key[q]) q = (q + 1) & (g.cap - 1);
+                g.key[q] = m->key[j]; g.klen[q] = m->klen[j]; g.val[q] = m->val[j];
+            }
+        g.n = m->n;
+        free(m->key); free(m->klen); free(m->val);
+        *m = g;
+        return bmap_slot(m, k, n, 1);
+    }
+    m->key[i] = (char*) malloc(n + 1);
+    memcpy(m->key[i], k, n);
+    m->key[i][n] = 0;
+    m->klen[i] = (uint32_t) n;
+    m->n++;
+    return &m->val[i];
+}
+static int bmap_get(const BMap* m, const char* k, size_t n, int32_t* v) {
+    int32_t* p = bmap_slot((BMap*) m, k, n, 0);
+    if (!p) return 0;
+    *v = *p;
+    return 1;
+}
+
 // (id a, id b) -> merge rank and merged id
 typedef struct {
     uint64_t* key;   // (a + 1) << 32 | (b + 1); 0 = empty
@@ -266,6 +322,7 @@ struct Tok {
     Map vocab;          // byte-level string -> id
     PairMap merges;
     char** id_to_str;   // id -> vocab string or added-token content (UTF-8)
+    int32_t* id_len;    // id -> byte length (tekken; HF entries use strlen)
     uint8_t* is_added;
     int32_t nid;
     Added* added;       // longest first
@@ -275,6 +332,9 @@ struct Tok {
     int32_t byte_id[256];   // id of the single byte-level symbol of each byte
     uint16_t byte2u[256];
     int16_t u2byte[512];
+    int tekken;         // a tekken.json: raw byte vocabulary and special tokens at ids < nspecial
+    int32_t nspecial;
+    BMap tbytes;        // tekken mergeable token bytes -> id
     Map cache;          // word (UTF-8) -> index into cache_ids
     int32_t* cache_ids;   // [len, ids...] records
     size_t cache_n, cache_cap;
@@ -291,19 +351,27 @@ typedef struct {
     long rank;
 } Ld;
 
-static void set_id_str(Tok* t, int32_t id, const char* s, int added) {
+static void set_id_b(Tok* t, int32_t id, const char* s, int32_t n, int added) {
     if (id < 0) return;
     if (id >= t->nid) {
-        const int32_t n = id + 1 > 2 * t->nid ? id + 1 : 2 * t->nid;
-        t->id_to_str = (char**) realloc(t->id_to_str, sizeof(char*) * (size_t) n);
-        t->is_added = (uint8_t*) realloc(t->is_added, (size_t) n);
-        memset(t->id_to_str + t->nid, 0, sizeof(char*) * (size_t) (n - t->nid));
-        memset(t->is_added + t->nid, 0, (size_t) (n - t->nid));
-        t->nid = n;
+        const int32_t nn = id + 1 > 2 * t->nid ? id + 1 : 2 * t->nid;
+        t->id_to_str = (char**) realloc(t->id_to_str, sizeof(char*) * (size_t) nn);
+        t->id_len = (int32_t*) realloc(t->id_len, sizeof(int32_t) * (size_t) nn);
+        t->is_added = (uint8_t*) realloc(t->is_added, (size_t) nn);
+        memset(t->id_to_str + t->nid, 0, sizeof(char*) * (size_t) (nn - t->nid));
+        memset(t->id_len + t->nid, 0, sizeof(int32_t) * (size_t) (nn - t->nid));
+        memset(t->is_added + t->nid, 0, (size_t) (nn - t->nid));
+        t->nid = nn;
     }
     free(t->id_to_str[id]);
-    t->id_to_str[id] = strdup(s);
+    t->id_to_str[id] = (char*) malloc((size_t) n + 1);
+    memcpy(t->id_to_str[id], s, (size_t) n);
+    t->id_to_str[id][n] = 0;
+    t->id_len[id] = n;
     t->is_added[id] = (uint8_t) added;
+}
+static void set_id_str(Tok* t, int32_t id, const char* s, int added) {
+    set_id_b(t, id, s, (int32_t) strlen(s), added);
 }
 
 static int vocab_member(void* ctx, const char* key, Sc* s) {
@@ -433,6 +501,127 @@ static int added_cmp(const void* a, const void* b) {   // longest first (stable 
     return x->id < y->id ? -1 : x->id > y->id;
 }
 
+// ---- tekken.json (Mistral v13+): raw-byte BPE tokens and special tokens at ids < nspecial -------------------------
+
+static unsigned char* b64_decode(const char* s, int* outn) {
+    size_t n = strlen(s);
+    unsigned char* o = (unsigned char*) malloc(n / 4 * 3 + 4);
+    int k = 0, val = 0, bits = -8;
+    for (size_t i = 0; i < n; ++i) {
+        const char c = s[i];
+        if (c == '=') break;
+        int d;
+        if (c >= 'A' && c <= 'Z') d = c - 'A';
+        else if (c >= 'a' && c <= 'z') d = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') d = c - '0' + 52;
+        else if (c == '+') d = 62;
+        else if (c == '/') d = 63;
+        else { free(o); return NULL; }
+        val = (val << 6) | d;
+        bits += 6;
+        if (bits >= 0) { o[k++] = (unsigned char) (val >> bits); bits -= 8; }
+    }
+    *outn = k;
+    return o;
+}
+
+static Tok* tok_open_tekken(const char* js, size_t len, char* err, int errlen) {
+    Json* root = json_parse(js, len, err, errlen);
+    if (!root || root->t != J_OBJ) { json_free(root); snprintf(err, (size_t) errlen, "cannot parse tekken.json"); return NULL; }
+    const Json* cfg = json_get(root, "config");
+    const Json* vocab = json_get(root, "vocab");
+    const Json* sp = json_get(root, "special_tokens");
+    const char* pattern = json_gets(cfg, "pattern");
+    const Json* nsj = json_get(cfg, "default_num_special_tokens");
+    const Json* vsz = json_get(cfg, "default_vocab_size");
+    if (!cfg || !vocab || vocab->t != J_ARR || !pattern || !nsj || nsj->t != J_INT || !vsz || vsz->t != J_INT) {
+        snprintf(err, (size_t) errlen, "tekken.json: config, vocab or special_tokens missing");
+        json_free(root);
+        return NULL;
+    }
+    const int32_t nsp = (int32_t) nsj->i;
+    if (nsp < 0 || nsp > 4096 || nsp + vocab->n != (int32_t) vsz->i) {
+        snprintf(err, (size_t) errlen, "tekken.json: %d special tokens and %d vocab tokens do not make %lld",
+                 nsp, vocab->n, (long long) vsz->i);
+        json_free(root);
+        return NULL;
+    }
+    Tok* t = (Tok*) calloc(1, sizeof(Tok));
+    pthread_mutex_init(&t->mu, NULL);
+    map_init(&t->cache, 1 << 16);
+    t->tekken = 1;
+    t->nspecial = nsp;
+    t->bos = -1;
+    bmap_init(&t->tbytes, (uint32_t) vocab->n);
+    for (int i = 0; i < vocab->n; ++i) {
+        const Json* v = vocab->v[i];
+        const Json* rk = json_get(v, "rank");
+        const char* bytes = json_gets(v, "token_bytes");
+        if (!rk || rk->t != J_INT || !bytes) { snprintf(err, (size_t) errlen, "tekken.json: bad vocab[%d]", i); goto bad; }
+        const int32_t id = nsp + (int32_t) rk->i;
+        int blen = 0;
+        unsigned char* b = b64_decode(bytes, &blen);
+        if (!b) { snprintf(err, (size_t) errlen, "tekken.json: bad base64 in vocab[%d]", i); goto bad; }
+        set_id_b(t, id, (const char*) b, blen, 0);
+        *bmap_slot(&t->tbytes, (const char*) b, (size_t) blen, 1) = id;
+        free(b);
+    }
+    for (int i = 0; i < (sp && sp->t == J_ARR ? sp->n : 0); ++i) {
+        const Json* s = sp->v[i];
+        const Json* rk = json_get(s, "rank");
+        const char* ts = json_gets(s, "token_str");
+        if (!rk || rk->t != J_INT || !ts || rk->i < 0 || rk->i >= nsp) continue;
+        const int32_t id = (int32_t) rk->i;
+        set_id_str(t, id, ts, 1);
+        if (!strcmp(ts, "<s>")) t->bos = id;
+        if (id >= t->nadded) {
+            t->added = (Added*) realloc(t->added, sizeof(Added) * (size_t) (id + 1));
+            for (int j = t->nadded; j <= id; ++j) t->added[j] = (Added) {NULL, 0, -1};
+            t->nadded = id + 1;
+        }
+        t->added[id] = (Added) {strdup(ts), strlen(ts), id};
+    }
+    for (int32_t id = 0; id < nsp; ++id)   // the tokenizer's <SPECIAL_n> filler for an undefined special id
+        if (!t->id_to_str[id]) {
+            char f[32];
+            snprintf(f, sizeof f, "<SPECIAL_%d>", id);
+            set_id_str(t, id, f, 1);
+            if (id >= t->nadded) {
+                t->added = (Added*) realloc(t->added, sizeof(Added) * (size_t) (id + 1));
+                for (int j = t->nadded; j <= id; ++j) t->added[j] = (Added) {NULL, 0, -1};
+                t->nadded = id + 1;
+            }
+            t->added[id] = (Added) {strdup(f), strlen(f), id};
+        }
+    for (int i = 0; i < t->nadded; ++i) if (!t->added[i].s) {
+        // an out-of-order special_tokens list left an unset slot: fill it
+        char f[32];
+        snprintf(f, sizeof f, "<SPECIAL_%d>", i);
+        t->added[i] = (Added) {strdup(f), strlen(f), i};
+        if (!t->id_to_str[i]) set_id_str(t, i, f, 1);
+    }
+    qsort(t->added, (size_t) t->nadded, sizeof(Added), added_cmp);
+    {
+        UErrorCode ue = U_ZERO_ERROR;
+        int32_t n16 = 0;
+        u_strFromUTF8(NULL, 0, &n16, pattern, -1, &ue);
+        ue = U_ZERO_ERROR;
+        UChar* pat = (UChar*) malloc(sizeof(UChar) * (size_t) (n16 + 1));
+        u_strFromUTF8(pat, n16 + 1, &n16, pattern, -1, &ue);
+        UParseError pe;
+        if (!U_FAILURE(ue)) t->re = uregex_open(pat, n16, 0, &pe, &ue);
+        free(pat);
+        if (!t->re || U_FAILURE(ue)) { snprintf(err, (size_t) errlen, "pre-tokenizer regex: ICU error %d", (int) ue); goto bad; }
+    }
+    for (int b = 0; b < 256; ++b) t->byte_id[b] = nsp + b;
+    json_free(root);
+    return t;
+bad:
+    json_free(root);
+    tok_close(t);
+    return NULL;
+}
+
 void tok_close(Tok* t) {
     if (!t) return;
     map_free(&t->vocab);
@@ -440,7 +629,9 @@ void tok_close(Tok* t) {
     free(t->merges.key); free(t->merges.rank); free(t->merges.id);
     for (int32_t i = 0; i < t->nid; ++i) free(t->id_to_str[i]);
     free(t->id_to_str);
+    free(t->id_len);
     free(t->is_added);
+    bmap_free(&t->tbytes);
     for (int i = 0; i < t->nadded; ++i) free(t->added[i].s);
     free(t->added);
     free(t->cache_ids);
@@ -459,6 +650,11 @@ Tok* tok_open(const char* path, char* err, int errlen) {
     const size_t got = fread(js, 1, (size_t) len, f);
     fclose(f);
     js[got] = 0;
+    if (strstr(js, "\"token_bytes\"")) {   // tekken.json: its vocab is a list of base64 byte tokens
+        Tok* tk = tok_open_tekken(js, got, err, errlen);
+        free(js);
+        return tk;
+    }
     Tok* t = (Tok*) calloc(1, sizeof(Tok));
     pthread_mutex_init(&t->mu, NULL);
     map_init(&t->vocab, 300000);
@@ -510,6 +706,18 @@ Tok* tok_open(const char* path, char* err, int errlen) {
     return t;
 }
 
+Tok* tok_open_model(const char* dir, char* err, int errlen) {
+    char path[4096];
+    snprintf(path, sizeof path, "%s/tokenizer.json", dir);
+    FILE* f = fopen(path, "rb");
+    if (f) { fclose(f); return tok_open(path, err, errlen); }
+    snprintf(path, sizeof path, "%s/tekken.json", dir);
+    f = fopen(path, "rb");
+    if (f) { fclose(f); return tok_open(path, err, errlen); }
+    snprintf(err, (size_t) errlen, "%s has no tokenizer.json or tekken.json", dir);
+    return NULL;
+}
+
 int tok_bos(Tok* t) { return t->bos; }
 // BPE work space of one call: symbols (a linked list over the word's bytes) and a min-heap of candidate merges.
 typedef struct { int32_t id, prev, next, alive; } Sym;
@@ -542,6 +750,19 @@ static Cand heap_pop(Bpe* w) {
     return top;
 }
 static int merge_of(const Tok* t, int32_t a, int32_t b, int32_t* rank, int32_t* id) {
+    if (t->tekken) {   // tiktoken's mergeable_ranks: a pair merges when its concatenation is a token
+        if (a < t->nspecial || b < t->nspecial) return 0;
+        const int32_t la = t->id_len[a], lb = t->id_len[b];
+        char buf[2048];
+        if (la <= 0 || lb <= 0 || la + lb > (int32_t) sizeof buf) return 0;
+        memcpy(buf, t->id_to_str[a], (size_t) la);
+        memcpy(buf + la, t->id_to_str[b], (size_t) lb);
+        int32_t v;
+        if (!bmap_get(&t->tbytes, buf, (size_t) (la + lb), &v)) return 0;
+        *rank = v;
+        *id = v;
+        return 1;
+    }
     return pm_get(&t->merges, ((uint64_t) (a + 1) << 32) | (uint64_t) (b + 1), rank, id);
 }
 static void push_pair(const Tok* t, Bpe* w, int pos) {
@@ -615,18 +836,24 @@ static int encode_plain(Tok* t, const char* seg, size_t len, int32_t* out, int c
     ue = U_ZERO_ERROR;
     UChar* u = (UChar*) malloc(sizeof(UChar) * (size_t) (n16 + 1));
     u_strFromUTF8(u, n16 + 1, &n16, seg, (int32_t) len, &ue);
-    // NFC (the output can be longer than the input: retry with the size ICU asks for)
-    int32_t cap16 = n16 * 3 + 16;
-    UChar* nf = (UChar*) malloc(sizeof(UChar) * (size_t) cap16);
-    int32_t nn = unorm2_normalize(t->nfc, u, n16, nf, cap16, &ue);
-    if (ue == U_BUFFER_OVERFLOW_ERROR) {
-        ue = U_ZERO_ERROR;
-        cap16 = nn + 1;
-        nf = (UChar*) realloc(nf, sizeof(UChar) * (size_t) cap16);
+    UChar* nf;
+    int32_t nn;
+    if (t->tekken) {   // tiktoken does not normalize the text
+        nf = u; nn = n16;
+    } else {
+        // NFC (the output can be longer than the input: retry with the size ICU asks for)
+        int32_t cap16 = n16 * 3 + 16;
+        nf = (UChar*) malloc(sizeof(UChar) * (size_t) cap16);
         nn = unorm2_normalize(t->nfc, u, n16, nf, cap16, &ue);
+        if (ue == U_BUFFER_OVERFLOW_ERROR) {
+            ue = U_ZERO_ERROR;
+            cap16 = nn + 1;
+            nf = (UChar*) realloc(nf, sizeof(UChar) * (size_t) cap16);
+            nn = unorm2_normalize(t->nfc, u, n16, nf, cap16, &ue);
+        }
+        free(u);
+        if (U_FAILURE(ue)) { free(nf); return -1; }
     }
-    free(u);
-    if (U_FAILURE(ue)) { free(nf); return -1; }
     URegularExpression* re = uregex_clone(t->re, &ue);   // this call's own matcher (the pattern is shared, read-only)
     if (U_FAILURE(ue)) { free(nf); return -1; }
     uregex_setStackLimit(re, 0, &ue);   // no backtracking-stack cap: one long word (no spaces) must not end the text
@@ -660,17 +887,21 @@ static int encode_plain(Tok* t, const char* seg, size_t len, int32_t* out, int c
     return k;
 }
 
-int tok_encode(Tok* t, const char* text, int add_bos, int32_t* out, int cap) {
+// For tekken, `special` maps the file's special-token strings to their ids (a chat template's literals).  Without it,
+// tekken.json encodes its text as tiktoken does: special strings are ordinary bytes.  HF added tokens always map.
+static int tok_encode_impl(Tok* t, const char* text, int add_bos, int32_t* out, int cap, int special) {
     const size_t len = strlen(text);
+    const int map_special = special || !t->tekken;
     int n = 0;
     size_t seg = 0, i = 0;
     while (i < len) {
         const Added* hit = NULL;
-        for (int a = 0; a < t->nadded; ++a) {   // longest first
-            const Added* ad = &t->added[a];
-            if (!ad->n || ad->s[0] != text[i] || i + ad->n > len) continue;
-            if (!memcmp(text + i, ad->s, ad->n)) { hit = ad; break; }
-        }
+        if (map_special)
+            for (int a = 0; a < t->nadded; ++a) {   // longest first
+                const Added* ad = &t->added[a];
+                if (!ad->n || ad->s[0] != text[i] || i + ad->n > len) continue;
+                if (!memcmp(text + i, ad->s, ad->n)) { hit = ad; break; }
+            }
         if (!hit) { ++i; continue; }
         if (i > seg && (n = encode_plain(t, text + seg, i - seg, out, cap, n)) < 0) return -1;
         if (n < cap) out[n] = hit->id;
@@ -687,6 +918,12 @@ int tok_encode(Tok* t, const char* text, int add_bos, int32_t* out, int cap) {
         ++n;
     }
     return n;
+}
+int tok_encode(Tok* t, const char* text, int add_bos, int32_t* out, int cap) {
+    return tok_encode_impl(t, text, add_bos, out, cap, 0);
+}
+int tok_encode_chat(Tok* t, const char* text, int add_bos, int32_t* out, int cap) {
+    return tok_encode_impl(t, text, add_bos, out, cap, 1);
 }
 
 static int utf8_valid(const uint8_t* s, size_t n) {
@@ -713,6 +950,7 @@ char* tok_decode(Tok* t, const int32_t* ids, int n, int* valid) {
     for (int i = 0; i < n; ++i) {
         if (ids[i] < 0 || ids[i] >= t->nid || !t->id_to_str[ids[i]]) continue;
         const char* s = t->id_to_str[ids[i]];
+        if (t->tekken) { buf_put(&b, s, (size_t) t->id_len[ids[i]]); continue; }
         if (t->is_added[ids[i]]) { buf_puts(&b, s); continue; }
         // byte-level symbols: each code point maps back to one byte
         for (const uint8_t* p = (const uint8_t*) s; *p;) {
