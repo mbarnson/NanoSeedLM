@@ -132,7 +132,7 @@ if [ -z "$pick" ] && [ -z "${NSLM_PACKS:-}" ]; then
     echo
     echo "Which model do you want to use?"
     echo "  1  K2-Horizon-MoVA-36B-A4B   p4mx-q4v (23 GB)"
-    echo "  2  Qwen3.8-Flash-Next        choose TCQ4, TCQ3-D4 or TCQ3 next"
+    echo "  2  Qwen3.8-Flash-Next        choose a trellis pack next"
     echo "  3  Mistral NemoChonk-Nano    64 GB download"
     read -r -p "Model [$def] " model
     model=${model:-$def}

@@ -110,7 +110,7 @@ if (-not $pick -and -not $env:NSLM_PACKS) {
     if ($rec -eq 'K2-Horizon-MoVA') { $def = 1 } elseif ($rec -eq 'NemoChonk') { $def = 3 } else { $def = 2 }
     Write-Host "`nWhich model do you want to use?"
     Write-Host "  1  K2-Horizon-MoVA-36B-A4B   p4mx-q4v (23 GB)"
-    Write-Host "  2  Qwen3.8-Flash-Next        choose TCQ4, TCQ3-D4 or TCQ3 next"
+    Write-Host "  2  Qwen3.8-Flash-Next        choose a trellis pack next"
     Write-Host "  3  Mistral NemoChonk-Nano    64 GB download"
     $model = Read-Host "Model [$def]"
     if (-not $model) { $model = "$def" }
