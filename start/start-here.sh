@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # start/start-here.sh [PACK [MODEL_FOLDER]] - NanoSeedLM's start on Linux (CUDA) and macOS (Metal), from the engine
-# folder or a source checkout: check the machine, get the engine, pick a pack, download and check it, chat once, write
-# run-PACK.sh and serve. Rerun: resume.
+# folder or a source checkout: check the machine, get the engine, pick a model and pack, download and check it, chat
+# once, write run-PACK.sh and serve. Rerun: resume.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 src=   # a source checkout keeps this script in start/: the engine folder is the checkout, and the script builds the engine
@@ -16,7 +16,8 @@ fail() { printf '\n%s\n' "$*" >&2; exit 1; }
 PACKS=${NSLM_PACKS:-"TCQ4 txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ4 37f93190f0220c749ff5bd81b2153b02bf3c4b49 96 24 128 128
 TCQ3-D4 txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ3-D4 b3bc4f82a7b6d0abfaec07f8619fd5256be97aa2 96 16 96 117
 TCQ3 txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ3 603685c39c0328133872f0c6f9a657bf81def07e 64 12 96 112
-NemoChonk mistralai/NemoChonk-Nano-95B-A7B-Preview 9cd610c3f4de49ebdaed5ca745acee74757713d6 128 16 128 64"}
+NemoChonk mistralai/NemoChonk-Nano-95B-A7B-Preview 9cd610c3f4de49ebdaed5ca745acee74757713d6 128 16 128 64
+K2-Horizon-MoVA txgsync/K2-Horizon-MoVA-36B-A4B-NSLM-p4mx-q4v dd0509e6c032c372bf6ccdfff43acf38fa0ff682 96 24 32 23"}
 fits() { [ $(($1 * 10)) -ge $(($2 * 9)) ]; }   # a 64 GB PC reports about 62 GB: 90% of a size counts as that size
 
 echo "NanoSeedLM: K2-Horizon-MoVA, Qwen3.8-Flash-Next or Mistral NemoChonk-Nano on this machine"
@@ -118,19 +119,60 @@ while read -r n _ _ r v m _; do
     [ -n "$mac" ] && r=$m v=0
     [ -z "$rec" ] && fits "$ram" "$r" && fits "$vram" "$v" && rec=$n
 done <<<"$PACKS"
-if [ -z "$rec" ]; then fits "$ram" 64 || fail "The smallest pack (TCQ3) needs 64 GB of RAM. This machine has $ram GB."; rec=TCQ3; fi
-echo
-echo "Packs (KL against BF16: lower is closer to the original model):"
-echo "  TCQ4     0.0415  a GPU of 24 GB or more with 96 to 128 GB of RAM, or a 128 GB Mac (128 GB download)"
-echo "  TCQ3-D4  0.0638  a 16 GB GPU with 96 to 128 GB of RAM, or a 96 GB Mac (117 GB download)"
-echo "  TCQ3     0.0778  a 12 or 16 GB GPU with 64 GB of RAM, or a 96 GB Mac (112 GB download)"
-echo "  NemoChonk  -      Mistral NemoChonk-Nano 95B at base weights: 128 GB RAM, 16 GB VRAM, or a 128 GB Mac (64 GB download)"
-echo "Each pack carries its PLE table at 8 bits. It stays on the disk, and the page cache holds the rows in use."
+if [ -z "$rec" ]; then fail "No model fits this machine. K2-Horizon-MoVA needs 32 GB of unified memory on a Mac, or 96 GB of RAM and 24 GB of VRAM on a PC. This machine has $ram GB of RAM."; fi
+
 pick=${1:-}   # given: no questions
-[ -n "$pick" ] || read -r -p "Pack [$rec] " pick
-pick=${pick:-$rec}
+if [ -z "$pick" ] && [ -z "${NSLM_PACKS:-}" ]; then
+    # Model first. Only Qwen3.8-Flash-Next has a pack submenu (its three TCQ variants).
+    case $rec in
+        K2-Horizon-MoVA) def=1 ;;
+        NemoChonk) def=3 ;;
+        *) def=2 ;;
+    esac
+    echo
+    echo "Which model do you want to use?"
+    echo "  1  K2-Horizon-MoVA-36B-A4B   p4mx-q4v (23 GB)"
+    echo "  2  Qwen3.8-Flash-Next        choose TCQ4, TCQ3-D4 or TCQ3 next"
+    echo "  3  Mistral NemoChonk-Nano    64 GB download"
+    read -r -p "Model [$def] " model
+    model=${model:-$def}
+    case "$(printf '%s' "$model" | tr '[:upper:]' '[:lower:]')" in
+        1|k2|k2-horizon-mova|k2-horizon-mova-36b-a4b|ifm/k2-horizon-mova-36b-a4b) pick=K2-Horizon-MoVA ;;
+        2|qwen|qfn|qwen3.8-flash-next)
+            qrec=
+            while read -r n _ _ r v m _; do
+                case $n in TCQ*) ;; *) continue ;; esac
+                [ -n "$mac" ] && r=$m v=0
+                [ -z "$qrec" ] && fits "$ram" "$r" && fits "$vram" "$v" && qrec=$n
+            done <<<"$PACKS"
+            qrec=${qrec:-TCQ3}
+            echo
+            echo "Qwen3.8-Flash-Next packs (KL against BF16: lower is closer to the original model):"
+            echo "  TCQ4     0.0415  a GPU of 24 GB or more with 96 to 128 GB of RAM, or a 128 GB Mac (128 GB download)"
+            echo "  TCQ3-D4  0.0638  a 16 GB GPU with 96 to 128 GB of RAM, or a 96 GB Mac (117 GB download)"
+            echo "  TCQ3     0.0778  a 12 or 16 GB GPU with 64 GB of RAM, or a 96 GB Mac (112 GB download)"
+            read -r -p "Pack [$qrec] " pick
+            pick=${pick:-$qrec}
+            ;;
+        3|nemo|nemochonk|nemochonk-nano|mistral-nemo-chonk-nano|mistral-nemochonk-nano) pick=NemoChonk ;;
+        *) fail "Unknown model $model. Use 1, 2 or 3." ;;
+    esac
+fi
+if [ -z "$pick" ]; then
+    # NSLM_PACKS is a custom flat table. A pack name remains the argument for scripts and tests.
+    echo
+    echo "Packs (KL against BF16: lower is closer to the original model):"
+    echo "  TCQ4     0.0415  a GPU of 24 GB or more with 96 to 128 GB of RAM, or a 128 GB Mac (128 GB download)"
+    echo "  TCQ3-D4  0.0638  a 16 GB GPU with 96 to 128 GB of RAM, or a 96 GB Mac (117 GB download)"
+    echo "  TCQ3     0.0778  a 12 or 16 GB GPU with 64 GB of RAM, or a 96 GB Mac (112 GB download)"
+    echo "  NemoChonk  -      Mistral NemoChonk-Nano 95B at base weights: 128 GB RAM, 16 GB VRAM, or a 128 GB Mac (64 GB download)"
+    echo "  K2-Horizon-MoVA    -  K2-Horizon-MoVA-36B-A4B p4mx-q4v: 96 GB RAM, 24 GB VRAM, or a 32 GB Mac (23 GB download)"
+    echo "Each pack carries its PLE table at 8 bits. It stays on the disk, and the page cache holds the rows in use."
+    read -r -p "Pack [$rec] " pick
+    pick=${pick:-$rec}
+fi
 line=$(awk -v n="$pick" '$1 == n' <<<"$PACKS")
-[ -n "$line" ] || fail "Unknown pack $pick. Use TCQ4, TCQ3-D4, TCQ3 or NemoChonk."
+[ -n "$line" ] || fail "Unknown pack $pick. Use K2-Horizon-MoVA, TCQ4, TCQ3-D4, TCQ3 or NemoChonk."
 read -r _ repo rev _ <<<"$line"
 root=${2:-}
 [ -n "$root" ] || [ -n "${1:-}" ] || read -r -p "Model folder [$here/models] " root
@@ -293,12 +335,17 @@ dline="# MTP drafts: Q4E_DRAFTS=2 Q4E_DRAFT_MIN_P=0.3 (they break even on an RTX
 if [ "$pick" = NemoChonk ]; then
     pline="# Mistral NemoChonk-Nano 95B at base weights: MXFP4 routed experts, BF16 for the rest"
     dline="# no MTP drafts for Mistral Large 5 yet"
+elif [ "$pick" = K2-Horizon-MoVA ]; then
+    pline="# K2-Horizon-MoVA has no PLE table"
+    dline="# no MTP drafts for K2-Horizon-MoVA"
 fi
 
 echo
 echo "The pack is ready. One short chat:"
 if [ "$pick" = NemoChonk ]; then
     "$bin/nslm-chat" --model "$dir" --effort low --max-tokens 32 "Reply with only the word Hello." || fail "nslm-chat failed. See the message above."
+elif [ "$pick" = K2-Horizon-MoVA ]; then
+    "$bin/nslm-chat" --model "$dir" --effort low --max-tokens 64 "Say hello in one short sentence." || fail "nslm-chat failed. See the message above."
 else
     "$bin/nslm-chat" --model "$dir" --no-think --max-tokens 64 "Say hello in one short sentence." || fail "nslm-chat failed. See the message above."
 fi

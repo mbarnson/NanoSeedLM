@@ -10,8 +10,9 @@ The [releases](https://github.com/mbarnson/NanoSeedLM/releases) have built engin
 
 1. Download the archive for your machine, and unpack it.
 2. On Windows, double-click `START-HERE.bat`. On Linux or macOS, run `./start-here.sh`.
-3. Answer two questions: the pack (Enter takes the recommended pack) and the model folder. To skip the questions, give
-   them as arguments, for example `START-HERE.bat TCQ3-D4 D:\models` or `./start-here.sh TCQ4 ~/models`.
+3. Choose the model. Qwen3.8-Flash-Next then offers TCQ4, TCQ3-D4 and TCQ3. Enter a pack and the model folder.
+   Enter takes the recommended Qwen pack. With a pack as the first argument, the script skips both menus. For
+   example: `START-HERE.bat TCQ3-D4 D:\models` or `./start-here.sh TCQ4 ~/models`.
 
 `NemoChonk` is the Mistral NemoChonk-Nano-95B-A7B-Preview base checkpoint. It needs 128 GB of RAM and about 64 GB of
 disk. On a Mac it needs 128 GB of unified memory.
@@ -35,7 +36,7 @@ memory-map it, so it stays on the disk, and the page cache keeps the rows that a
 reads another table from an Unsloth engram GGUF instead ([the 8-bit table](../results/2026-11-07-ple8-encoding.md)).
 
 On a PC, the engines need an NVIDIA GPU of sm_80 or newer and driver 570 or newer. On a Mac, they need Apple Silicon and
-macOS 15 or newer. The smallest pack needs 64 GB of RAM.
+macOS 15 or newer. On a Mac, the smallest pack needs 32 GB of unified memory. On a PC, it needs 64 GB of RAM.
 
 ### Start from a source checkout
 

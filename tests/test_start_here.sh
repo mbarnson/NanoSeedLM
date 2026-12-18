@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# tests/test_start_here.sh - start-here.sh gets its engine before it asks for a pack:
+# tests/test_start_here.sh - start-here.sh gets its engine before it asks for a model and (for Qwen) a pack:
 #   - a source checkout (start/start-here.sh) builds nslm-chat and nslm-serve, and builds nothing when they are current
 #   - a checkout without a compiler, and a release folder without its binaries, download the release archive of their
 #     version and check its SHA-256 against the release's SHA256SUMS
 # Stubs on PATH: curl (a local release), nvidia-smi and cmake (Linux), xcode-select and xcrun (macOS). The unknown pack
-# NOPE stops each run before the pack download, or the RAM check stops it on a machine of less than 64 GB.
+# NOPE stops each run before the pack download, or the RAM check stops it on a machine of less than 32 GB.
 # Usage: tests/test_start_here.sh (from any folder).
 set -u
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -14,7 +14,7 @@ fails=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }
 past() {   # the run got past the engine step: the pack question, or the RAM check of a small machine (a CI runner)
-    grep -q -e "Unknown pack NOPE" -e "needs 64 GB of RAM" "$t/log"
+    grep -q -e "Unknown pack NOPE" -e "No model fits this machine" "$t/log"
 }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; echo "     output:"; sed 's/^/     | /' "$t/log"; fi; }
 
@@ -102,6 +102,19 @@ check "a checkout builds the engine" '[ -x "$co/$bin/nslm-serve" ] && [ -x "$co/
 check "a checkout says that it builds" 'grep -q "Building nslm-chat and nslm-serve" "$t/log"'
 check "a checkout passes the engine step" 'past && ! grep -q "is missing" "$t/log"'
 check "a checkout does not download" '[ ! -f "$t/curl.log" ]'
+
+runmenu() {   # runmenu INPUT: start-here.sh with no arguments; INPUT goes to its prompts
+    (cd "$t" && printf '%b' "$1" | PATH="$t/good:$PATH" bash "$co/start/start-here.sh" >"$t/log" 2>&1)
+    echo $? >"$t/rc"
+}
+runmenu 'NOPE\n'
+check "the first question is the model, not a pack" 'grep -q "Which model" "$t/log" && grep -q "K2-Horizon-MoVA" "$t/log" && grep -q "Qwen3.8-Flash-Next" "$t/log" && grep -q "Mistral NemoChonk-Nano" "$t/log" && ! grep -q "Qwen3.8-Flash-Next packs" "$t/log"'
+runmenu '2\nNOPE\n'
+check "Qwen3.8-Flash-Next offers its TCQ packs after the model choice" 'grep -q "Qwen3.8-Flash-Next packs" "$t/log" && grep -q "TCQ4" "$t/log" && grep -q "TCQ3-D4" "$t/log" && grep -q "TCQ3 " "$t/log"'
+runmenu '1\n'
+check "the K2 model choice is accepted and does not show Qwen packs" '! grep -q "Unknown model" "$t/log" && ! grep -q "Qwen3.8-Flash-Next packs" "$t/log"'
+runmenu '3\n'
+check "the NemoChonk model choice is accepted and does not show Qwen packs" '! grep -q "Unknown model" "$t/log" && ! grep -q "Qwen3.8-Flash-Next packs" "$t/log"'
 
 # 2. a checkout with current binaries builds nothing
 if [ "$(uname -s)" = Darwin ]; then

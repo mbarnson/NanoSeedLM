@@ -55,7 +55,8 @@ Run the command for your platform from the repository root. If the launcher sele
 
 The launcher checks the model files, runs a short chat and starts the server at
 `http://127.0.0.1:8080/v1`. Use `run-NemoChonk.bat` or `./run-NemoChonk.sh` for later starts.
-To choose a Qwen trellis pack, run the launcher without arguments.
+Run the launcher without arguments to choose a model first. Qwen3.8-Flash-Next then offers TCQ4, TCQ3-D4 or
+TCQ3. K2-Horizon-MoVA and Mistral NemoChonk-Nano have one pack each.
 
 ### Use an existing model folder
 

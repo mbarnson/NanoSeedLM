@@ -1,5 +1,5 @@
 # start/start-here.ps1 [PACK [MODEL_FOLDER]] - NanoSeedLM's start on a Windows PC (START-HERE.bat runs it): check the PC,
-# pick a pack, download and check it, chat once, write run-PACK.bat and start the server. Run it again to resume.
+# pick a model and pack, download and check it, chat once, write run-PACK.bat and start the server. Run it again to resume.
 param([string]$Pack, [string]$ModelDir)   # given: no questions
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false   # PowerShell 7: the script reads curl's and nslm-chat's exit codes
@@ -22,6 +22,7 @@ $packs = [ordered]@{
     'TCQ3-D4' = @('txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ3-D4', 'b3bc4f82a7b6d0abfaec07f8619fd5256be97aa2', 96, 16, 117)
     'TCQ3'    = @('txgsync/Qwen3.8-Flash-Next-NanoSeedLM-TCQ3', '603685c39c0328133872f0c6f9a657bf81def07e', 64, 12, 112)
     'NemoChonk' = @('mistralai/NemoChonk-Nano-95B-A7B-Preview', '9cd610c3f4de49ebdaed5ca745acee74757713d6', 128, 16, 64)
+    'K2-Horizon-MoVA' = @('txgsync/K2-Horizon-MoVA-36B-A4B-NSLM-p4mx-q4v', 'dd0509e6c032c372bf6ccdfff43acf38fa0ff682', 96, 24, 23)
 }
 if ($env:NSLM_PACKS) {   # another table, as start-here.sh reads it: lines "name repository revision RAM VRAM MacGB downloadGB"
     $packs = [ordered]@{}
@@ -101,20 +102,54 @@ if (-not (Have)) { Fail "build\bin\nslm-serve.exe is missing. $nobuild" }
 function Fits($have, $size) { $have -ge 0.9 * $size }   # a 64 GB PC may report 62 GB: 90% of a size counts as that size
 $rec = $null
 foreach ($n in $packs.Keys) { $p = $packs[$n]; if (-not $rec -and (Fits $ram $p[2]) -and (Fits $vram $p[3])) { $rec = $n } }
-if (-not $rec) { if (-not (Fits $ram 64)) { Fail "The smallest pack (TCQ3) needs 64 GB of RAM. This PC has $ram GB." }; $rec = 'TCQ3' }
-Write-Host "`nPacks (KL against BF16: lower is closer to the original model):"
-if ($env:NSLM_PACKS) { foreach ($n in $packs.Keys) { Write-Host "  $n  ($($packs[$n][4]) GB download)" } }
-else {
-    Write-Host "  TCQ4     0.0415  for a GPU of 24 GB or more with 96 to 128 GB of RAM ($($packs['TCQ4'][4]) GB download)"
-    Write-Host "  TCQ3-D4  0.0638  for a 16 GB GPU with 96 to 128 GB of RAM ($($packs['TCQ3-D4'][4]) GB download)"
-    Write-Host "  TCQ3     0.0778  for a 12 or 16 GB GPU with 64 GB of RAM ($($packs['TCQ3'][4]) GB download)"
-    Write-Host "  NemoChonk  -      Mistral NemoChonk-Nano 95B at base weights: 128 GB RAM, 16 GB VRAM, or a 128 GB Mac ($($packs['NemoChonk'][4]) GB download)"
-}
-Write-Host "Each pack carries its PLE table at 8 bits. It stays on the disk, and the page cache holds the rows in use."
+if (-not $rec) { Fail "No model fits this PC. K2-Horizon-MoVA needs 32 GB of unified memory on a Mac, or 96 GB of RAM and 24 GB of VRAM on a PC. This PC has $ram GB of RAM." }
+
 $pick = $Pack
-if (-not $pick) { $pick = Read-Host "Pack [$rec]" }
-if (-not $pick) { $pick = $rec }
-if (-not $packs.Contains($pick)) { Fail "Unknown pack $pick. Use TCQ4, TCQ3-D4, TCQ3 or NemoChonk." }
+if (-not $pick -and -not $env:NSLM_PACKS) {
+    # Model first. Only Qwen3.8-Flash-Next has a pack submenu (its three TCQ variants).
+    if ($rec -eq 'K2-Horizon-MoVA') { $def = 1 } elseif ($rec -eq 'NemoChonk') { $def = 3 } else { $def = 2 }
+    Write-Host "`nWhich model do you want to use?"
+    Write-Host "  1  K2-Horizon-MoVA-36B-A4B   p4mx-q4v (23 GB)"
+    Write-Host "  2  Qwen3.8-Flash-Next        choose TCQ4, TCQ3-D4 or TCQ3 next"
+    Write-Host "  3  Mistral NemoChonk-Nano    64 GB download"
+    $model = Read-Host "Model [$def]"
+    if (-not $model) { $model = "$def" }
+    if ($model -match '^\s*(1|k2|k2-horizon-mova|k2-horizon-mova-36b-a4b|ifm/k2-horizon-mova-36b-a4b)\s*$') { $pick = 'K2-Horizon-MoVA' }
+    elseif ($model -match '^\s*(2|qwen|qfn|qwen3\.8-flash-next)\s*$') {
+        $qrec = $null
+        foreach ($n in $packs.Keys) {
+            if ($n -notlike 'TCQ*') { continue }
+            $p = $packs[$n]
+            if (-not $qrec -and (Fits $ram $p[2]) -and (Fits $vram $p[3])) { $qrec = $n }
+        }
+        if (-not $qrec) { $qrec = 'TCQ3' }
+        Write-Host ""
+        Write-Host "Qwen3.8-Flash-Next packs (KL against BF16: lower is closer to the original model):"
+        Write-Host "  TCQ4     0.0415  for a GPU of 24 GB or more with 96 to 128 GB of RAM ($($packs['TCQ4'][4]) GB download)"
+        Write-Host "  TCQ3-D4  0.0638  for a 16 GB GPU with 96 to 128 GB of RAM ($($packs['TCQ3-D4'][4]) GB download)"
+        Write-Host "  TCQ3     0.0778  for a 12 or 16 GB GPU with 64 GB of RAM ($($packs['TCQ3'][4]) GB download)"
+        $pick = Read-Host "Pack [$qrec]"
+        if (-not $pick) { $pick = $qrec }
+    }
+    elseif ($model -match '^\s*(3|nemo|nemochonk|nemochonk-nano|mistral-nemo-chonk-nano|mistral-nemochonk-nano)\s*$') { $pick = 'NemoChonk' }
+    else { Fail "Unknown model $model. Use 1, 2 or 3." }
+}
+if (-not $pick) {
+    # NSLM_PACKS is a custom flat table. A pack name remains the argument for scripts and tests.
+    Write-Host "`nPacks (KL against BF16: lower is closer to the original model):"
+    if ($env:NSLM_PACKS) { foreach ($n in $packs.Keys) { Write-Host "  $n  ($($packs[$n][4]) GB download)" } }
+    else {
+        Write-Host "  TCQ4     0.0415  for a GPU of 24 GB or more with 96 to 128 GB of RAM ($($packs['TCQ4'][4]) GB download)"
+        Write-Host "  TCQ3-D4  0.0638  for a 16 GB GPU with 96 to 128 GB of RAM ($($packs['TCQ3-D4'][4]) GB download)"
+        Write-Host "  TCQ3     0.0778  for a 12 or 16 GB GPU with 64 GB of RAM ($($packs['TCQ3'][4]) GB download)"
+        Write-Host "  NemoChonk  -      Mistral NemoChonk-Nano 95B at base weights: 128 GB RAM, 16 GB VRAM, or a 128 GB Mac ($($packs['NemoChonk'][4]) GB download)"
+        Write-Host "  K2-Horizon-MoVA    -  K2-Horizon-MoVA-36B-A4B p4mx-q4v: 96 GB RAM, 24 GB VRAM, or a 32 GB Mac ($($packs['K2-Horizon-MoVA'][4]) GB download)"
+    }
+    Write-Host "Each pack carries its PLE table at 8 bits. It stays on the disk, and the page cache holds the rows in use."
+    $pick = Read-Host "Pack [$rec]"
+    if (-not $pick) { $pick = $rec }
+}
+if (-not $packs.Contains($pick)) { Fail "Unknown pack $pick. Use K2-Horizon-MoVA, TCQ4, TCQ3-D4, TCQ3 or NemoChonk." }
 $root = $ModelDir
 if (-not $root -and -not $Pack) { $root = Read-Host "Model folder [$here\models]" }
 if (-not $root) { $root = "$here\models" }
@@ -271,10 +306,13 @@ Remove-Item -Force -ErrorAction SilentlyContinue $hfile
 $hfile = $null
 $pline = 'rem the pack''s own 8-bit PLE table (set Q4E_PLE_GGUF=FILE reads another, as a GGUF)'
 if ($pick -eq 'NemoChonk') { $pline = 'rem Mistral NemoChonk-Nano 95B at base weights: MXFP4 routed experts, BF16 for the rest' }
+elseif ($pick -eq 'K2-Horizon-MoVA') { $pline = 'rem K2-Horizon-MoVA has no PLE table' }
 
 Write-Host "`nThe pack is ready. One short chat:"
 if ($pick -eq 'NemoChonk') {
     & build\bin\nslm-chat.exe --model $dir --effort low --max-tokens 32 "Reply with only the word Hello."
+} elseif ($pick -eq 'K2-Horizon-MoVA') {
+    & build\bin\nslm-chat.exe --model $dir --effort low --max-tokens 64 "Say hello in one short sentence."
 } else {
     & build\bin\nslm-chat.exe --model $dir --no-think --max-tokens 64 "Say hello in one short sentence."
 }

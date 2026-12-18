@@ -6,7 +6,8 @@ Requirements:
 - macOS: Apple Silicon and macOS 15 or newer.
 
 To start: double-click START-HERE.bat (Windows), or run ./start-here.sh (Linux, macOS). It checks this machine,
-recommends a pack, downloads and checks it, chats once, writes run-PACK.bat (or run-PACK.sh) and starts the server on
+asks for the model (Qwen3.8-Flash-Next then offers TCQ4, TCQ3-D4 or TCQ3), downloads and checks the pack, chats once,
+writes run-PACK.bat (or run-PACK.sh) and starts the server on
 http://127.0.0.1:8080/v1. Run it again to resume a download. Arguments skip the questions, for example
 START-HERE.bat TCQ3-D4 D:\models or ./start-here.sh TCQ4 ~/models. Each pack carries its PLE table at 8 bits. The
 engines read it from the disk, and the page cache holds the rows in use.
