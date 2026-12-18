@@ -37,6 +37,8 @@
   macOS (7.1e-8 to 1.5e-7 relative error); the suite builds again and make test stops only at the known
   test_engine MLA KV-page assertion. Taking engine/ml5_gpu.m and engine/kernels_ml5.metal for prefill
   experiments from 16bced0.
+- **Perf experiment (2026-12-18T00:04Z):** ML5_MV_T 8 -> 16 passes correctness but is 10-12% slower on a
+  2313-token --no-mtp prefill (69 vs 76-80 tok/s, fresh server per trial). Reverted; no code changed.
 - **Metal perf leads (2026-12-17T23:30Z, from code reading, not measured):** `mv()` reads each dense
   matrix once per 8-row group (`ML5_MV_T=8`, chunks of 64); `k_ml5_mx_tab` reads an expert per token-expert
   pair, though prompt-3 64-row chunks average 157 distinct experts for 640 pairs (4.08x redundancy); M5E_ROWS=64
